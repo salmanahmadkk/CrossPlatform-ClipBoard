@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.44.4
+
+jobs:
+  checks:
+    name: Analyze + unit tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - name: Formatting
+        run: dart format --output=none --set-exit-if-changed apps packages tools
+      - name: Analyze
+        run: flutter analyze
+      - name: clip_core tests (Spike C on Linux)
+        working-directory: packages/clip_core
+        run: dart test --reporter expanded
+      - name: clipctl tests
+        working-directory: tools/clipctl
+        run: dart test
+      - name: clip_platform Dart tests
+        working-directory: packages/clip_platform
+        run: flutter test
+      - name: App widget tests
+        working-directory: apps/clip_app
+        run: flutter test
+
+  windows:
+    name: Windows (Spikes B + C, clipctl.exe)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - name: clip_core tests (Spike C on Windows)
+        working-directory: packages/clip_core
+        run: dart test --reporter expanded
+      - name: clipctl tests
+        working-directory: tools/clipctl
+        run: dart test
+      - name: Clipboard plugin integration test (Spike B)
+        working-directory: packages/clip_platform/example
+        run: flutter test integration_test -d windows
+      - name: Build the app
+        working-directory: apps/clip_app
+        run: flutter build windows --debug
+      - name: Discovery integration test (Spike D, informational)
+        continue-on-error: true
+        working-directory: apps/clip_app
+        run: flutter test integration_test -d windows
+      - name: Build clipctl.exe
+        run: dart compile exe tools/clipctl/bin/clipctl.dart -o clipctl.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clipctl-windows
+          path: clipctl.exe
+
+  # macOS runners cost 10x the minutes of Linux ones on private repos, and
+  # these checks also run locally on the Mac, so this job is manual only.
+  macos:
+    name: macOS (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - name: clip_core tests (Spike C on macOS)
+        working-directory: packages/clip_core
+        run: dart test --reporter expanded
+      - name: Clipboard plugin integration test (Spike A)
+        working-directory: packages/clip_platform/example
+        run: flutter test integration_test -d macos
+      - name: Build the app
+        working-directory: apps/clip_app
+        run: flutter build macos --debug
+      - name: Build clipctl
+        run: dart compile exe tools/clipctl/bin/clipctl.dart -o clipctl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clipctl-macos
+          path: clipctl

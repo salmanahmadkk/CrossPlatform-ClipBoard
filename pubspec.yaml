@@ -1,0 +1,13 @@
+name: cpclipboard_workspace
+description: Monorepo root for CrossPlatform ClipBoard. Holds no code of its own.
+publish_to: none
+
+environment:
+  sdk: ^3.12.0
+
+workspace:
+  - packages/clip_core
+  - packages/clip_platform
+  - packages/clip_platform/example
+  - apps/clip_app
+  - tools/clipctl
