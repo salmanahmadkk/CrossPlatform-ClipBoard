@@ -72,7 +72,8 @@ flagged `concealed`, its text is never read, and the sync engine never sends it.
 | Windows | `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, `CanIncludeInClipboardHistory` = 0, `CanUploadToCloudClipboard` = 0 |
 | Android 13+ | `ClipDescription.EXTRA_IS_SENSITIVE` (Phase 3) |
 
-Spike A tested the macOS path against the real pasteboard. Spike B covers Windows in CI.
+Spike A tested the macOS path against the real pasteboard. The Windows path (Spike B) is written but
+still needs a run on a Windows PC.
 
 ## 7. Input limits
 
@@ -98,6 +99,6 @@ Spike A tested the macOS path against the real pasteboard. Spike B covers Window
 2. **Removing a device and key rotation** across the group (Phase 3).
 3. **macOS pasteboard privacy:** if Apple turns the alert on by default, onboarding must ask for
    "Always allow" (Phase 1).
-4. **Server-side TLS on Windows and Linux** behaves the same way as on macOS only if CI's Spike C
-   run says so: see `docs/spikes/PHASE-0-RESULTS.md`.
+4. **Server-side TLS on Windows and Linux** is untested so far. Run Spike C there before relying on
+   it: see `docs/spikes/PHASE-0-RESULTS.md`.
 5. A security review of pairing before v1.0 (Phase 6).

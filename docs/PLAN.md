@@ -37,6 +37,7 @@
 | D9 | macOS App Sandbox | **Off.** Hardened Runtime + notarization instead | Direct distribution, and a sandboxed app can't read files copied in Finder in the background |
 | D10 | Plugin structure | **One multi-platform plugin** (`clip_platform`) instead of a federated plugin | Simpler. Nobody else will add platform implementations |
 | D11 | Transport security | **Standard mutual TLS 1.3**: paired certificates are the only trust anchors, clients pin the server's key. Device ID = SHA-256 of the public key | Spike C passed on macOS; strangers are rejected during the TLS handshake |
+| D12 | Tests and builds | **Run locally.** Tests, lint and debug builds run on the developer's machine before every push. GitHub Actions is only for signed release builds, started by hand | Project rule |
 
 ---
 
@@ -349,10 +350,9 @@ CrossPlatform-ClipBoard/
 │   └── ClipLite/                    # (Phase 4) Swift client for iOS extensions
 ├── tools/
 │   └── clipctl/                     # Dart CLI "fake device" (Phase 0 Mac ⇄ Windows check)
-├── docs/
-│   ├── PLAN.md  PROTOCOL.md  SECURITY.md
-│   └── spikes/PHASE-0-RESULTS.md
-└── .github/workflows/ci.yml         # Linux checks + Windows build/tests on every PR, macOS on demand
+└── docs/
+    ├── PLAN.md  PROTOCOL.md  SECURITY.md
+    └── spikes/PHASE-0-RESULTS.md
 ```
 
 Use **Dart pub workspaces** (built into Dart 3.6+) for the monorepo.
@@ -382,14 +382,14 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 ### Phase 0: Foundations & spikes (1–2 weeks)
 
 - [x] Pick the product name, bundle IDs, mDNS service name and license (D7, D8).
-- [x] Monorepo scaffold (pub workspace), lints, GitHub Actions CI (analyze + test, macOS and Windows builds).
+- [x] Monorepo scaffold (pub workspace) and lints. Tests, lint and debug builds run locally before every push (D12).
 - [x] **Spike A (macOS):** Swift `changeCount` watcher + writer with marker → events in Dart.
 - [ ] **Spike B (Windows):** C++ `AddClipboardFormatListener` + writer with marker → events in Dart.
 - [x] **Spike C (the riskiest one):** Dart HTTPS server and client with self-signed certificates and **mutual TLS with pinning** between the Mac and the Windows PC. If the server can't accept self-signed client certificates, switch to the signed-challenge fallback ([5.2](#52-transport)).
 - [ ] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt.
 - [ ] **Spike E (de-risk mobile early):** Android tile → invisible activity → clipboard read. iOS Shortcut chains *Get Clipboard → our App Intent* and *our intent → Copy to Clipboard*.
 - [x] Write `docs/PROTOCOL.md` v0 and `docs/SECURITY.md`.
-- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spike B runs in CI on Windows; Spike D needs the Local Network **Allow** click and your other devices; Spike E is next.
+- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes B and C still need a run on a Windows PC; Spike D passes on the Mac and still needs a check across real devices; Spike E is next.
 
 **Exit:** a Mac and a Windows PC exchange a message securely, and every spike result is written down.
 
@@ -399,7 +399,7 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 - [ ] Pairing v1: 6-digit code comparison (desktop ↔ desktop).
 - [ ] `clip_platform` for macOS and Windows: text read/write, watcher, marker, sensitive-content flags.
 - [ ] Menu bar (macOS) / tray (Windows): devices, Pair, Pause, Quit. Start at login. First-run onboarding.
-- [ ] `clipctl` fake device + automated two-device tests in CI.
+- [ ] `clipctl` fake device + automated two-device tests.
 - [ ] Dev builds: notarized DMG, Windows installer.
 
 **Exit (demo):** copy text on the Mac → `Ctrl+V` on Windows within ~0.3 s, and the other way round. Still works after sleep/wake, a Wi-Fi change and a reboot.
@@ -461,7 +461,7 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 ## 12. Testing & quality targets
 
 - **Unit tests (`clip_core`):** message encoding, clock ordering, de-dup and echo prevention, expiry, pairing-code derivation (test vectors shared with `ClipLite`), the file-name cleaner.
-- **Integration tests in CI:** several in-process devices on localhost with fake clipboards, on every pull request.
+- **Integration tests:** several in-process devices on localhost with fake clipboards, run locally before every push.
 - **`clipctl` scenarios** against the real apps.
 - **Device matrix before each release:** macOS 14 / 15 / 26 · Windows 10 22H2 / 11 · Android 10 / 13 / 15 / 16 / 17 · iOS 17 / 18 / 26. Networks: home router, mesh, guest Wi-Fi (isolation), phone hotspot.
 - **Targets:**

@@ -104,7 +104,7 @@ class DeviceIdentity {
     privateKeyPem: json['privateKeyPem']! as String,
   );
 
-  /// User-visible device name, e.g. "Salman's MacBook".
+  /// User-visible device name, e.g. "My MacBook".
   final String name;
 
   /// The self-signed certificate (PEM).

@@ -60,7 +60,7 @@ desktop and Android.
 ### `GET /v1/info`
 
 ```json
-{ "protocol": 1, "deviceId": "9b4b2840…", "name": "Salman's MacBook" }
+{ "protocol": 1, "deviceId": "9b4b2840…", "name": "My MacBook" }
 ```
 
 `name` is included only when the caller is a paired device.

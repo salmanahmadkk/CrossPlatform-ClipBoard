@@ -3,7 +3,7 @@
 //
 // Hard requirements are normal `expect`s. Behaviour that may differ between
 // operating systems is recorded and printed as `SPIKE-C <os> <probe>=<result>`
-// lines at the end, so CI logs on macOS, Windows and Linux can be compared.
+// lines at the end, so runs on macOS, Windows and Linux can be compared.
 @TestOn('vm')
 library;
 

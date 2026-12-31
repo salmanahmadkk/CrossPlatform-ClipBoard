@@ -1,14 +1,15 @@
 # Phase 0: spike results
 
-Recorded on 18 Dec 2026. Mac: macOS 26.4.1 (Apple silicon), Flutter 3.44.4 / Dart 3.12.2.
-Windows results come from GitHub Actions (`.github/workflows/ci.yml`, job "Windows").
+Recorded on 18 Dec 2026, updated 31 Dec 2026. Mac: macOS 26.4.1 (Apple silicon), Flutter 3.44.4 / Dart 3.12.2.
+Tests run locally, so the Windows results have to come from a Windows PC:
+[steps below](#windows-checks-to-run-on-a-pc).
 
 | Spike | What it answers | Status |
 |---|---|---|
 | **A** macOS clipboard | Can we notice every copy and write marked clips? | ✅ Passed on macOS |
-| **B** Windows clipboard | Same, on Windows | ⏳ Code written; compiled and tested by CI on Windows |
-| **C** Mutual TLS | Can Dart do mutual TLS with self-signed keys and pinning? | ✅ Passed on macOS; ⏳ Linux and Windows in CI |
-| **D** Discovery | Do devices find each other with Bonjour/mDNS? | ⚠️ Code done; on the Mac it needs your one-time **Allow** for Local Network; cross-device check is yours |
+| **B** Windows clipboard | Same, on Windows | ⏳ Code written, **not compiled or run yet**; needs a Windows PC |
+| **C** Mutual TLS | Can Dart do mutual TLS with self-signed keys and pinning? | ✅ Passed on macOS; ⏳ not run on Windows or Linux yet |
+| **D** Discovery | Do devices find each other with Bonjour/mDNS? | ✅ Passed on macOS once Local Network access was allowed; ⏳ check across real devices |
 | **E** Mobile de-risking | Android tile read, iOS Shortcut chain | ⏭ Not started: next |
 
 ## Spike A: macOS clipboard watcher and writer ✅
@@ -32,8 +33,27 @@ Windows results come from GitHub Actions (`.github/workflows/ci.yml`, job "Windo
 sensitive-format checks (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`
 = 0, …), retrying `OpenClipboard`, and the owning `.exe` name as `sourceApp`.
 
-The same integration test as Spike A runs on `windows-latest` in CI. Result: *see the PR's CI run
-and update this section.*
+**Not compiled or run yet.** The same integration test as Spike A covers it. Run it with the steps
+below, then update this section.
+
+### Windows checks to run on a PC
+
+Needs Flutter 3.44 and Visual Studio 2022 with the "Desktop development with C++" workload.
+
+```powershell
+git clone https://github.com/salmanahmadkk/CrossPlatform-ClipBoard.git
+cd CrossPlatform-ClipBoard
+flutter pub get
+
+# Spike C: mutual TLS. Copy the "SPIKE-C windows ..." lines into the Spike C table.
+cd packages/clip_core; dart test --reporter expanded; cd ../..
+
+# Spike B: compiles the C++ plugin and tests it. It uses the clipboard and restores plain text only.
+cd packages/clip_platform/example; flutter test integration_test -d windows; cd ../../..
+
+# clipctl.exe for the Mac-Windows check at the end of this page
+dart compile exe tools/clipctl/bin/clipctl.dart -o clipctl.exe
+```
 
 ## Spike C: mutual TLS with pinned keys ✅ (macOS)
 
@@ -51,33 +71,32 @@ and update this section.*
 | keyUsage + extendedKeyUsage (made by `basic_utils`) | ❌ BoringSSL can't parse it, so we don't add these extensions |
 
 **Decision:** use standard mutual TLS. The signed-challenge fallback from the plan isn't needed
-(unless CI shows Windows or Linux behaving differently).
+(unless Windows or Linux turns out to behave differently).
 
 End-to-end check with the compiled CLI on this Mac (two identities, `serve` + `send` + `peek`
 over TLS 1.3): ✅.
 
-## Spike D: Bonjour / mDNS discovery ⚠️
+## Spike D: Bonjour / mDNS discovery ✅ (macOS)
 
 `apps/clip_app/lib/src/discovery.dart` (bonsoir 7.1) advertises `_cpclipboard._tcp` with a random
 per-launch instance name and `v=1`, and lists what it finds.
 
-On this Mac, the integration test's own advertisement never appeared and `start()` waited. A service
-registered from the shell with `dns-sd -R` **was** visible to `dns-sd -B`. That fits macOS 15+ Local
-Network privacy: an app's Bonjour use is blocked until the user clicks **Allow** in the prompt (or
-in System Settings › Privacy & Security › Local Network). The test now fails after 30 s with that
-hint instead of hanging.
+`flutter test integration_test -d macos`: **2/2 passed** on 31 Dec 2026. The app finds its own
+advertisement and a service registered by another process, both within about 2 seconds.
 
-**To finish Spike D (your part):**
+The first run, on 18 Dec, hung: macOS 15+ blocks an app's Bonjour use until the user clicks **Allow**
+in the Local Network prompt (or in System Settings › Privacy & Security › Local Network). It passed
+once access was allowed. Onboarding has to explain this prompt, and the app must not wait forever for
+it. The test now fails after 30 s with that hint instead of hanging.
 
-1. `cd apps/clip_app && flutter run -d macos`, click **Allow** when macOS asks about the local network.
-2. The "Nearby devices" card should show `cpclip-… (this device)`.
-3. Run the same app on your Windows PC (`flutter run -d windows`), Android phone and iPhone, all on
-   the same Wi-Fi: each should list the others. Note any that don't (guest network? VPN?).
+**To finish Spike D:** run the app on the Mac, a Windows PC (`flutter run -d windows`), an Android
+phone and an iPhone, all on the same Wi-Fi. Each should list the others under "Nearby devices". Note
+any that don't (guest network? VPN?).
 
 ## Phase 0 exit check: Mac ⇄ Windows over the real network
 
-Uses `clipctl` (`tools/clipctl`). Get `clipctl.exe` from the CI run's **clipctl-windows** artifact, or
-run `dart run tools/clipctl/bin/clipctl.dart …` where Dart is installed.
+Uses `clipctl` (`tools/clipctl`). Build `clipctl.exe` with the [Windows steps](#windows-checks-to-run-on-a-pc)
+above, or run `dart run tools/clipctl/bin/clipctl.dart …` where Dart is installed.
 
 ```text
 On both machines:  clipctl init
