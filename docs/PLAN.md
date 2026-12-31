@@ -158,7 +158,7 @@ sequenceDiagram
 
 1. **Bonjour / mDNS (primary):** each device advertises `_cpclipboard._tcp` (a placeholder until we have a product name) with a TXT record holding the device ID, protocol version and port. The `bonsoir` Flutter plugin uses each OS's own service: Bonjour on Apple, `NsdManager` on Android, the WinDNS API on Windows.
 2. **UDP multicast announcements (fallback, desktop + Android):** similar to LocalSend's discovery, for networks where mDNS is unreliable. iOS needs a special Apple entitlement for raw multicast, so the iPhone uses Bonjour only.
-3. **Manual:** "Add device by IP", and QR codes that contain the addresses. Every device remembers its peers' last addresses and checks them again after network changes and sleep/wake.
+3. **Manual:** "Add device by IP", and QR codes that contain the addresses. Every device remembers its peers' last addresses and checks them again after network changes and sleep/wake. A device can have several addresses (Ethernet and Wi-Fi), so try them all.
 4. **Privacy:** the advertisement contains a random device ID, not your name. Names are exchanged only over encrypted connections between paired devices.
 
 ### 5.2 Transport
@@ -389,7 +389,7 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 - [ ] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt. *(Mac ⇄ Windows works; Android and iPhone are left.)*
 - [ ] **Spike E (de-risk mobile early):** Android tile → invisible activity → clipboard read. iOS Shortcut chains *Get Clipboard → our App Intent* and *our intent → Copy to Clipboard*.
 - [x] Write `docs/PROTOCOL.md` v0 and `docs/SECURITY.md`.
-- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes A, B and C pass on Mac and Windows, and the two find each other. Left: a message between them with `clipctl`, discovery on Android and iPhone, and Spike E.
+- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes A, B and C pass on Mac and Windows, and the two find each other. A real message went from the PC to the Mac over mutual TLS. Left: the same from the Mac to the PC (Windows Firewall blocked it on the test PC), discovery on Android and iPhone, and Spike E.
 
 **Exit:** a Mac and a Windows PC exchange a message securely, and every spike result is written down.
 

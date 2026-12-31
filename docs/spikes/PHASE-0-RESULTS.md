@@ -122,17 +122,21 @@ On the Mac:        clipctl send --to <the PC's IP address> "hello from Mac"
 
 The PC should print the text. Then swap roles (`serve` on the Mac, `send` from Windows).
 
-**Status: not finished.** The two devices trust each other's certificates, but no message has gone
-between them yet.
+**PC → Mac: ✅ works (31 Dec 2026).** The PC sent `hello from Windows` and the Mac received it, over
+TLS 1.3, with both devices checking each other's key.
 
-- **Mac → PC is blocked by Windows Firewall.** Its prompt for `clipctl.exe` was closed without allowing
-  it, and Windows then added inbound *block* rules for the program (TCP and UDP, Private networks). From
-  the Mac, the connection just times out. The PC can still send, so nothing there shows that receiving is
-  broken. Discovery isn't affected.
-- **PC → Mac hasn't been run yet.** It needs no firewall change.
+**Mac → PC: ⏳ not tested, because Windows Firewall blocks it.** Its prompt for `clipctl.exe` was closed
+without allowing it, and Windows then added inbound *block* rules for the program (TCP and UDP, Private
+networks). From the Mac, the connection just times out. The PC can still send, so nothing there shows
+that receiving is broken. Discovery isn't affected. To allow it: Windows Security › Firewall & network
+protection › Allow an app through firewall, then tick `clipctl.exe` for **Private**.
 
-For the app this means: the installer has to add the allow rule, and the app has to notice when it can't
-be reached and explain the fix.
+What this means for the app:
+
+- The installer has to add the allow rule, and the app has to notice when it can't be reached and explain
+  the fix.
+- A PC can be on two networks at once with different firewall profiles (here Ethernet was *Private* and
+  Wi-Fi was *Public*). The app should try all of a device's addresses, not only the first.
 
 ## Spike E: mobile de-risking ⏭
 
