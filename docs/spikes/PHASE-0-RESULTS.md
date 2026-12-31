@@ -107,7 +107,7 @@ What we learned:
 
 **To finish Spike D:** repeat the two-device test with an Android phone and an iPhone.
 
-## Phase 0 exit check: Mac ⇄ Windows over the real network
+## Phase 0 exit check: Mac ⇄ Windows over the real network ✅
 
 Uses `clipctl` (`tools/clipctl`). Build `clipctl.exe` with the [Windows steps](#windows-checks-to-run-on-a-pc)
 above, or run `dart run tools/clipctl/bin/clipctl.dart …` where Dart is installed.
@@ -122,13 +122,13 @@ On the Mac:        clipctl send --to <the PC's IP address> "hello from Mac"
 
 The PC should print the text. Then swap roles (`serve` on the Mac, `send` from Windows).
 
-**PC → Mac: ✅ works (31 Dec 2026).** The PC sent `hello from Windows` and the Mac received it, over
-TLS 1.3, with both devices checking each other's key.
+**Both directions work (31 Dec 2026).** The PC sent `hello from Windows` to the Mac, and the Mac sent
+`hello from Mac` to the PC, over TLS 1.3, with both devices checking each other's key each time.
 
-**Mac → PC: ⏳ not tested, because Windows Firewall blocks it.** Its prompt for `clipctl.exe` was closed
-without allowing it, and Windows then added inbound *block* rules for the program (TCP and UDP, Private
-networks). From the Mac, the connection just times out. The PC can still send, so nothing there shows
-that receiving is broken. Discovery isn't affected. To allow it: Windows Security › Firewall & network
+**Windows Firewall blocked Mac → PC at first.** Its prompt for `clipctl.exe` had been closed without
+allowing it, and Windows then added inbound *block* rules for the program (TCP and UDP, Private
+networks). From the Mac, the connection just timed out. The PC could still send, so nothing there showed
+that receiving was broken. Discovery wasn't affected. The fix: Windows Security › Firewall & network
 protection › Allow an app through firewall, then tick `clipctl.exe` for **Private**.
 
 What this means for the app:

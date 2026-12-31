@@ -389,9 +389,9 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 - [ ] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt. *(Mac ⇄ Windows works; Android and iPhone are left.)*
 - [ ] **Spike E (de-risk mobile early):** Android tile → invisible activity → clipboard read. iOS Shortcut chains *Get Clipboard → our App Intent* and *our intent → Copy to Clipboard*.
 - [x] Write `docs/PROTOCOL.md` v0 and `docs/SECURITY.md`.
-- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes A, B and C pass on Mac and Windows, and the two find each other. A real message went from the PC to the Mac over mutual TLS. Left: the same from the Mac to the PC (Windows Firewall blocked it on the test PC), discovery on Android and iPhone, and Spike E.
+- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes A, B and C pass on Mac and Windows, and the two find each other. Real messages go both ways between the Mac and the PC over mutual TLS. Left: discovery on Android and iPhone, and Spike E.
 
-**Exit:** a Mac and a Windows PC exchange a message securely, and every spike result is written down.
+**Exit:** a Mac and a Windows PC exchange a message securely (✅ 31 Dec 2026), and every spike result is written down (Spike E is left).
 
 ### Phase 1: MVP, Mac ⇄ Windows text (3–4 weeks)
 
