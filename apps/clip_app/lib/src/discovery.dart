@@ -86,6 +86,9 @@ class DeviceDiscovery {
         unawaited(service.resolve(discovery.serviceResolver));
       case BonsoirDiscoveryServiceResolvedEvent(:final service) ||
           BonsoirDiscoveryServiceUpdatedEvent(:final service):
+        // Port 0 means "not resolved yet". Windows and Android can send
+        // "updated" before "resolved", and there's nothing to connect to yet.
+        if (service.port == 0) break;
         _devices[service.name] = NearbyDevice(
           instanceName: service.name,
           addresses: service.hostAddresses,

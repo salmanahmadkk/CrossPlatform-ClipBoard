@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:clip_app/src/discovery.dart';
 import 'package:clip_core/clip_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -23,15 +24,19 @@ void main() {
     onTimeout: () => fail(_permissionHint),
   );
 
-  Future<NearbyDevice> waitFor(DeviceDiscovery discovery, String name) =>
-      discovery.devices
-          .map((list) => list.where((d) => d.instanceName == name))
-          .firstWhere((matches) => matches.isNotEmpty)
-          .then((matches) => matches.first)
-          .timeout(
-            const Duration(seconds: 60),
-            onTimeout: () => fail('Not found within 60 s. $_permissionHint'),
-          );
+  Future<NearbyDevice> waitFor(
+    DeviceDiscovery discovery,
+    String name, {
+    Duration limit = const Duration(seconds: 60),
+  }) => discovery.devices
+      .map((list) => list.where((d) => d.instanceName == name))
+      .firstWhere((matches) => matches.isNotEmpty)
+      .then((matches) => matches.first)
+      .timeout(
+        limit,
+        onTimeout: () =>
+            fail('Not found within ${limit.inSeconds} s. $_permissionHint'),
+      );
 
   testWidgets('this device finds its own advertisement', (tester) async {
     final discovery = DeviceDiscovery();
@@ -71,4 +76,30 @@ void main() {
     },
     skip: !Platform.isMacOS,
   );
+
+  // Cross-device check, skipped unless PEER is set. Start it on two devices on
+  // the same network at about the same time, each with the other one's name:
+  //   flutter test integration_test -d macos \
+  //     --dart-define=ME=cpclip-mac --dart-define=PEER=cpclip-pc
+  //   flutter test integration_test -d windows \
+  //     --dart-define=ME=cpclip-pc --dart-define=PEER=cpclip-mac
+  const me = String.fromEnvironment('ME');
+  const peer = String.fromEnvironment('PEER');
+  testWidgets('another device on this network is found', (tester) async {
+    final discovery = DeviceDiscovery(instanceName: me.isEmpty ? null : me);
+    addTearDown(discovery.stop);
+    // The other device may still be building its app.
+    final found = waitFor(discovery, peer, limit: const Duration(minutes: 8));
+    await start(discovery);
+
+    final device = await found;
+    debugPrint(
+      'CROSS-DEVICE ${Platform.operatingSystem}: found $peer at '
+      '${device.addresses.join(', ')} port ${device.port}',
+    );
+    expect(device.port, AppIds.defaultPort);
+    expect(device.addresses, isNotEmpty);
+    // Stay visible long enough for the other device to find this one.
+    await Future<void>.delayed(const Duration(seconds: 30));
+  }, skip: peer.isEmpty);
 }
