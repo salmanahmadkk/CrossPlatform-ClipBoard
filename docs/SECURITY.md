@@ -31,7 +31,7 @@ Out of scope: an attacker with full control of an unlocked device, and attacks o
 - A device accepts TLS clients only if their certificate is one of its paired devices' (trust
   anchors = paired certificates), and as a client it accepts a server only if the key matches the
   device it meant to reach (pinning).
-- **Spike C result (macOS):** an unknown self-signed client certificate is rejected during the TLS
+- **Spike C result (macOS and Windows):** an unknown self-signed client certificate is rejected during the TLS
   handshake, before any HTTP request is read. A client with no certificate gets through TLS but
   receives `403` from the app layer, which also has to allow pairing requests.
 
@@ -72,8 +72,9 @@ flagged `concealed`, its text is never read, and the sync engine never sends it.
 | Windows | `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, `CanIncludeInClipboardHistory` = 0, `CanUploadToCloudClipboard` = 0 |
 | Android 13+ | `ClipDescription.EXTRA_IS_SENSITIVE` (Phase 3) |
 
-Spike A tested the macOS path against the real pasteboard. The Windows path (Spike B) is written but
-still needs a run on a Windows PC.
+Spikes A and B tested this on the real clipboards of macOS and Windows, with one marker each:
+`org.nspasteboard.ConcealedType` and `ExcludeClipboardContentFromMonitorProcessing`. The other markers
+still need tests.
 
 ## 7. Input limits
 
@@ -99,6 +100,6 @@ still needs a run on a Windows PC.
 2. **Removing a device and key rotation** across the group (Phase 3).
 3. **macOS pasteboard privacy:** if Apple turns the alert on by default, onboarding must ask for
    "Always allow" (Phase 1).
-4. **Server-side TLS on Windows and Linux** is untested so far. Run Spike C there before relying on
-   it: see `docs/spikes/PHASE-0-RESULTS.md`.
+4. **Server-side TLS on Android, iOS and Linux** is untested so far. Run Spike C there before relying
+   on it: see `docs/spikes/PHASE-0-RESULTS.md`.
 5. A security review of pairing before v1.0 (Phase 6).

@@ -36,7 +36,7 @@
 | D8 | License | **Apache-2.0** | Permissive, with a patent grant |
 | D9 | macOS App Sandbox | **Off.** Hardened Runtime + notarization instead | Direct distribution, and a sandboxed app can't read files copied in Finder in the background |
 | D10 | Plugin structure | **One multi-platform plugin** (`clip_platform`) instead of a federated plugin | Simpler. Nobody else will add platform implementations |
-| D11 | Transport security | **Standard mutual TLS 1.3**: paired certificates are the only trust anchors, clients pin the server's key. Device ID = SHA-256 of the public key | Spike C passed on macOS; strangers are rejected during the TLS handshake |
+| D11 | Transport security | **Standard mutual TLS 1.3**: paired certificates are the only trust anchors, clients pin the server's key. Device ID = SHA-256 of the public key | Spike C passed on macOS and Windows; strangers are rejected during the TLS handshake |
 | D12 | Tests and builds | **Run locally.** Tests, lint and debug builds run on the developer's machine before every push. GitHub Actions is only for signed release builds, started by hand | Project rule |
 
 ---
@@ -166,7 +166,7 @@ sequenceDiagram
 - Every device runs a small **HTTPS server** and is also a **client**, the same model LocalSend uses. Push = `POST` to each online peer. Keep-alive connections keep it fast.
 - On first launch each device creates its own **ECDSA P-256 key and self-signed certificate**, stored in the OS secure store (Keychain, Android Keystore, Windows DPAPI/Credential Manager via `flutter_secure_storage`). **Device ID = SHA-256 of the public key.**
 - **TLS 1.3 with mutual authentication and pinned keys.** A device accepts connections only from keys it has paired with. No certificate authorities, no "trust on first use".
-  - ⚠️ **Spike C must confirm** that Dart's TLS server accepts a self-signed client certificate once it is added as trusted. **Fallback:** the client still pins the server's key, and proves its own identity by signing a fresh per-connection challenge with its device key (authentication at the application level).
+  - ✅ **Spike C confirmed** on macOS and Windows that Dart's TLS server accepts a self-signed client certificate once it is added as trusted, and rejects all others. The planned fallback (signing a challenge at the application level) isn't needed.
 - Metadata is JSON, data is binary. Downloads support **HTTP Range**, so they can resume.
 
 ### 5.3 API v1 (sketch; the full spec goes in `docs/PROTOCOL.md`)
@@ -296,7 +296,7 @@ The `super_clipboard` plugin does most of the reading and writing. It supports m
 - `OpenClipboard` fails while another app holds the clipboard, so retry with backoff.
 - **Writer:** every format plus our registered marker format. Large items use **delayed rendering** (`SetClipboardData(format, NULL)` + `WM_RENDERFORMAT`). Files use **virtual files** (OLE `IDataObject`).
 - No taskbar button, lives in the tray (`tray_manager`, `window_manager`). Starts at login through the `HKCU\…\Run` key (`launch_at_startup`).
-- **Firewall:** the first time the app listens on a port, Windows Defender Firewall asks for permission. The installer adds an inbound rule for **Private networks only**.
+- **Firewall:** the first time the app listens on a port, Windows Defender Firewall asks for permission. The installer adds an inbound rule for **Private networks only**. If the user closes the prompt without allowing the app, Windows adds *block* rules: the PC can still send but never receives, and nothing says so (seen in Phase 0). The app has to notice this and show how to fix it.
 - Ship a signed installer (MSIX or Inno Setup/NSIS) on GitHub Releases and winget. Signing options: SignPath Foundation (free for open-source projects) or a regular code-signing certificate. Auto-update with WinSparkle (`auto_updater`).
 
 ### Android
@@ -384,12 +384,12 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 - [x] Pick the product name, bundle IDs, mDNS service name and license (D7, D8).
 - [x] Monorepo scaffold (pub workspace) and lints. Tests, lint and debug builds run locally before every push (D12).
 - [x] **Spike A (macOS):** Swift `changeCount` watcher + writer with marker → events in Dart.
-- [ ] **Spike B (Windows):** C++ `AddClipboardFormatListener` + writer with marker → events in Dart.
+- [x] **Spike B (Windows):** C++ `AddClipboardFormatListener` + writer with marker → events in Dart.
 - [x] **Spike C (the riskiest one):** Dart HTTPS server and client with self-signed certificates and **mutual TLS with pinning** between the Mac and the Windows PC. If the server can't accept self-signed client certificates, switch to the signed-challenge fallback ([5.2](#52-transport)).
-- [ ] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt.
+- [ ] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt. *(Mac ⇄ Windows works; Android and iPhone are left.)*
 - [ ] **Spike E (de-risk mobile early):** Android tile → invisible activity → clipboard read. iOS Shortcut chains *Get Clipboard → our App Intent* and *our intent → Copy to Clipboard*.
 - [x] Write `docs/PROTOCOL.md` v0 and `docs/SECURITY.md`.
-- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes B and C still need a run on a Windows PC; Spike D passes on the Mac and still needs a check across real devices; Spike E is next.
+- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes A, B and C pass on Mac and Windows, and the two find each other. Left: a message between them with `clipctl`, discovery on Android and iPhone, and Spike E.
 
 **Exit:** a Mac and a Windows PC exchange a message securely, and every spike result is written down.
 
@@ -400,6 +400,7 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 - [ ] `clip_platform` for macOS and Windows: text read/write, watcher, marker, sensitive-content flags.
 - [ ] Menu bar (macOS) / tray (Windows): devices, Pair, Pause, Quit. Start at login. First-run onboarding.
 - [ ] `clipctl` fake device + automated two-device tests.
+- [ ] Tell the user when Windows Firewall blocks the app from receiving, and how to allow it.
 - [ ] Dev builds: notarized DMG, Windows installer.
 
 **Exit (demo):** copy text on the Mac → `Ctrl+V` on Windows within ~0.3 s, and the other way round. Still works after sleep/wake, a Wi-Fi change and a reboot.

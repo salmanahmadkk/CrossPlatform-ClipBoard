@@ -25,6 +25,8 @@ A test vector made with OpenSSL is in `packages/clip_core/test/identity_test.dar
 | Port | The device's HTTPS port (default `47873`) |
 | TXT | `v=1` (protocol version). Nothing else |
 
+A discovered service with port `0` isn't resolved yet. Ignore it until its port is known.
+
 The advertisement deliberately carries **no device name and no device ID**. A device's identity
 is learned only over TLS (its certificate), and its name only after pairing (`GET /v1/info` as a
 paired device).
@@ -37,7 +39,7 @@ desktop and Android.
 - HTTPS (HTTP/1.1) over **TLS 1.3 minimum** (`SecurityContext.minimumTlsProtocolVersion`).
 - **Server:** presents its certificate and *requests* (does not require) a client certificate.
   The certificates of paired devices are its **only trust anchors**.
-  - Spike C (macOS): a client with an unknown self-signed certificate is **rejected in the TLS
+  - Spike C (macOS and Windows): a client with an unknown self-signed certificate is **rejected in the TLS
     handshake**; a client with no certificate completes TLS but gets `403` from the app layer.
   - A peer trusted while the server runs is accepted on its next connection (no restart).
 - **Client:** presents its certificate and trusts **no** CA. Every new connection therefore

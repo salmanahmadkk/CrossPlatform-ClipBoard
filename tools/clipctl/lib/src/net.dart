@@ -120,6 +120,20 @@ void _json(HttpResponse response, int status, Map<String, Object?> body) {
     ..write(jsonEncode(body));
 }
 
+/// Device ID of whatever answers at `host:port`, with a readable error if
+/// nothing does. Reads the certificate only and sends no data.
+Future<String> findDevice(String host, int port) async {
+  try {
+    return await peekServerDeviceId(host, port);
+  } on SocketException catch (e) {
+    throw ClipctlException(
+      'No answer from $host:$port (${e.osError?.message ?? e.message}). '
+      'Check that "clipctl serve" is running there, and that its firewall '
+      'allows clipctl on private networks.',
+    );
+  }
+}
+
 /// Sends [text] to the trusted device at `host:port`.
 ///
 /// Reads the server's device ID first and refuses unless it's trusted. The
@@ -132,7 +146,7 @@ Future<String> sendText({
   int port = AppIds.defaultPort,
   required String text,
 }) async {
-  final serverId = await peekServerDeviceId(host, port);
+  final serverId = await findDevice(host, port);
   if (!trusted.containsKey(serverId)) {
     throw ClipctlException(
       'The device at $host:$port (${serverId.substring(0, 8)}) is not '

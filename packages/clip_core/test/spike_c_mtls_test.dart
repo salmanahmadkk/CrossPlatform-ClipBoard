@@ -203,6 +203,17 @@ void main() {
     });
   }
 
+  test('peekServerDeviceId passes on the error when nobody answers', () async {
+    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = closed.port;
+    await closed.close();
+
+    await expectLater(
+      peekServerDeviceId('127.0.0.1', port),
+      throwsA(isA<SocketException>()),
+    );
+  });
+
   test('peekServerDeviceId reads the key without sending data', () async {
     final http = await startServer(serverSecurityContext(server), {});
     addTearDown(() => http.close(force: true));

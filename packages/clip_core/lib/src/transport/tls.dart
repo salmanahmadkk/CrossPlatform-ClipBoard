@@ -62,7 +62,8 @@ String? clientDeviceId(HttpRequest request) {
 /// and disconnects without sending anything.
 ///
 /// For "who is at this address?" checks before pairing. Never send data to a
-/// server whose ID you only learned this way.
+/// server whose ID you only learned this way. Throws an [IOException], usually
+/// a [SocketException], if nothing answers.
 Future<String> peekServerDeviceId(String host, int port) async {
   String? seen;
   try {
@@ -80,7 +81,10 @@ Future<String> peekServerDeviceId(String host, int port) async {
     // which can't happen with an empty trust store.
     socket.destroy();
   } on IOException {
-    // Expected: the handshake is aborted after we saw the certificate.
+    // Aborting the handshake above ends up here, and that's expected. Without
+    // a certificate it's a real failure: nobody listening, a firewall, a
+    // timeout.
+    if (seen == null) rethrow;
   }
   final id = seen;
   if (id == null) {

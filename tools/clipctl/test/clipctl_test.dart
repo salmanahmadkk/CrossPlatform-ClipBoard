@@ -152,6 +152,28 @@ void main() {
     );
   });
 
+  test('send and peek explain it when nobody answers', () async {
+    final mac = await device('mac');
+    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final address = '127.0.0.1:${closed.port}';
+    await closed.close();
+
+    for (final command in [
+      ['peek', address],
+      ['send', '--to', address, 'hello'],
+    ]) {
+      final out = StringBuffer();
+      final code = await runClipctl([
+        '--home',
+        mac.directory.path,
+        ...command,
+      ], out: out);
+      expect(code, 1);
+      expect('$out', contains('No answer from $address'));
+      expect('$out', contains('firewall'));
+    }
+  });
+
   group('parseHostPort', () {
     test(
       'host only',

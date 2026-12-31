@@ -287,7 +287,7 @@ class _PeekCommand extends _Command {
   @override
   Future<void> run() async {
     final (host, port) = parseHostPort(onlyArgument);
-    final id = await peekServerDeviceId(host, port);
+    final id = await findDevice(host, port);
     final trusted = store.trustedCertificates().containsKey(id);
     out.writeln(
       '$host:$port is device ${id.substring(0, 8)} ($id): ${trusted ? 'trusted' : 'NOT trusted'}.',
