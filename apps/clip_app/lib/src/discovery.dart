@@ -4,25 +4,7 @@ import 'dart:math';
 import 'package:bonsoir/bonsoir.dart';
 import 'package:clip_core/clip_core.dart';
 
-/// A device advertising CrossPlatform ClipBoard on the local network.
-class NearbyDevice {
-  const NearbyDevice({
-    required this.instanceName,
-    required this.addresses,
-    required this.port,
-    this.hostname,
-    this.protocolVersion,
-  });
-
-  /// Random per-launch name from the advertisement (not the user's name).
-  final String instanceName;
-  final List<String> addresses;
-  final String? hostname;
-  final int port;
-  final int? protocolVersion;
-}
-
-/// Advertises this device and finds others with Bonjour/mDNS (Spike D).
+/// Advertises this device and finds others with Bonjour/mDNS.
 ///
 /// The advertisement holds only a random per-launch name and the protocol
 /// version: never the user's device name or long-term device ID. Devices
@@ -42,6 +24,7 @@ class DeviceDiscovery {
   BonsoirBroadcast? _broadcast;
   BonsoirDiscovery? _discovery;
   StreamSubscription<BonsoirDiscoveryEvent>? _subscription;
+  bool _stopped = false;
 
   /// The current list of devices whenever it changes (this device included,
   /// which proves the advertisement works).
@@ -79,6 +62,8 @@ class DeviceDiscovery {
     );
     await broadcast.initialize();
     await broadcast.start();
+    // macOS may have asked the user first, and that can take a while.
+    if (_stopped) return broadcast.stop();
     _broadcast = broadcast;
 
     final discovery = BonsoirDiscovery(type: AppIds.serviceType);
@@ -87,6 +72,7 @@ class DeviceDiscovery {
       (event) => _onEvent(event, discovery),
     );
     await discovery.start();
+    if (_stopped) return discovery.stop();
     _discovery = discovery;
   }
 
@@ -115,6 +101,7 @@ class DeviceDiscovery {
   }
 
   Future<void> stop() async {
+    _stopped = true;
     await _subscription?.cancel();
     await _discovery?.stop();
     await _broadcast?.stop();

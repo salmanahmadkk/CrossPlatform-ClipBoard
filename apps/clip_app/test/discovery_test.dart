@@ -8,15 +8,17 @@ import 'package:clip_app/src/discovery.dart';
 import 'package:clip_core/clip_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/fake_bonsoir.dart';
+
 void main() {
   late BonsoirPlatformInterface realBonsoir;
-  late _FakeBonsoir bonsoir;
+  late FakeBonsoir bonsoir;
   late DeviceDiscovery discovery;
   late List<List<NearbyDevice>> emitted;
 
   setUp(() async {
     realBonsoir = BonsoirPlatformInterface.instance;
-    BonsoirPlatformInterface.instance = bonsoir = _FakeBonsoir();
+    BonsoirPlatformInterface.instance = bonsoir = FakeBonsoir();
     discovery = DeviceDiscovery(instanceName: 'cpclip-me');
     emitted = [];
     discovery.devices.listen(emitted.add);
@@ -89,55 +91,22 @@ void main() {
     await send(BonsoirDiscoveryServiceLostEvent(service: pc()));
     expect(late.last, isEmpty);
   });
-}
 
-class _FakeBonsoir extends BonsoirPlatformInterface {
-  final discovery = _FakeDiscovery();
+  test(
+    'nothing keeps running if it is stopped while it still starts',
+    () async {
+      final permission = bonsoir.permission = Completer();
+      final late = DeviceDiscovery();
+      final started = late.start();
+      final broadcast = bonsoir.broadcast;
+      final searches = bonsoir.searches;
+      await late.stop();
+      expect(broadcast.isStopped, isFalse);
 
-  @override
-  BonsoirAction<BonsoirBroadcastEvent> createBroadcastAction(
-    BonsoirService service, {
-    bool printLogs = false,
-  }) => _FakeAction<BonsoirBroadcastEvent>();
-
-  @override
-  BonsoirAction<BonsoirDiscoveryEvent> createDiscoveryAction(
-    String type, {
-    bool printLogs = false,
-  }) => discovery;
-}
-
-class _FakeAction<T extends BonsoirEvent> extends BonsoirAction<T> {
-  final events = StreamController<T>.broadcast();
-
-  @override
-  Stream<T> get eventStream => events.stream;
-
-  @override
-  Future<void> initialize() async {}
-
-  @override
-  Future<void> start() async {}
-
-  @override
-  Future<void> stop() => events.close();
-
-  @override
-  bool get isReady => true;
-
-  @override
-  bool get isStopped => events.isClosed;
-}
-
-class _FakeDiscovery extends _FakeAction<BonsoirDiscoveryEvent>
-    with ServiceResolver {
-  /// Names of the services the app asked to resolve.
-  final resolveRequests = <String>[];
-
-  @override
-  void resolveService(BonsoirService service) =>
-      resolveRequests.add(service.name);
-
-  @override
-  bool supportsMdnsHostname() => true;
+      permission.complete();
+      await started;
+      expect(broadcast.isStopped, isTrue);
+      expect(bonsoir.searches, searches);
+    },
+  );
 }

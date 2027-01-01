@@ -1,34 +1,24 @@
 import 'package:clip_core/clip_core.dart';
-import 'package:clip_platform/clip_platform.dart';
 import 'package:flutter/material.dart';
 
-import 'discovery.dart';
 import 'phone_checks.dart';
 
-/// Phase 0 diagnostics: this device, devices found nearby, clipboard events.
-///
-/// Run it on each of your devices to check discovery (Spike D), the clipboard
-/// watcher on Mac and Windows (Spikes A and B), and one-tap sending on phones
-/// (Spike E).
+/// What phones show until they get the real app: the checks of Phase 0. This
+/// device, the devices found nearby (Spike D), and one-tap sending (Spike E).
 class Phase0Screen extends StatelessWidget {
   const Phase0Screen({
     super.key,
     required this.identity,
     required this.instanceName,
     required this.devices,
-    this.clipboardEvents,
-    this.phoneChecks,
+    required this.phoneChecks,
   });
 
   final DeviceIdentity identity;
   final String instanceName;
   final Stream<List<NearbyDevice>> devices;
 
-  /// Null on platforms without the clipboard plugin yet (iOS, Android).
-  final Stream<List<ClipboardEvent>>? clipboardEvents;
-
-  /// Null on computers, where sending is automatic.
-  final PhoneChecks? phoneChecks;
+  final PhoneChecks phoneChecks;
 
   @override
   Widget build(BuildContext context) {
@@ -37,14 +27,13 @@ class Phase0Screen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (phoneChecks case final checks?)
-            _Section(
-              title: 'Send clipboard',
-              child: PhoneChecksSection(
-                checks: checks,
-                isAndroid: Theme.of(context).platform == TargetPlatform.android,
-              ),
+          _Section(
+            title: 'Send clipboard',
+            child: PhoneChecksSection(
+              checks: phoneChecks,
+              isAndroid: Theme.of(context).platform == TargetPlatform.android,
             ),
+          ),
           _Section(
             title: 'This device',
             child: ListTile(
@@ -93,52 +82,6 @@ class Phase0Screen extends StatelessWidget {
                 );
               },
             ),
-          ),
-          _Section(
-            title: 'Clipboard events',
-            child: clipboardEvents == null
-                ? const ListTile(
-                    title: Text(
-                      'Clipboard watching is Mac/Windows-only for now.',
-                    ),
-                  )
-                : StreamBuilder<List<ClipboardEvent>>(
-                    stream: clipboardEvents,
-                    builder: (context, snapshot) {
-                      final events = snapshot.data ?? const [];
-                      if (events.isEmpty) {
-                        return const ListTile(
-                          title: Text('Copy something in any app…'),
-                        );
-                      }
-                      return Column(
-                        children: [
-                          for (final event in events)
-                            ListTile(
-                              dense: true,
-                              leading: Icon(
-                                event.concealed
-                                    ? Icons.lock
-                                    : event.fromSync
-                                    ? Icons.sync
-                                    : Icons.content_copy,
-                              ),
-                              title: Text(
-                                event.concealed
-                                    ? '(concealed: not read)'
-                                    : event.text ?? '(no text)',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                '${event.sourceApp ?? 'unknown app'} · '
-                                '${event.formats.length} formats',
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
           ),
         ],
       ),
