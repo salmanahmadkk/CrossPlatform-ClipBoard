@@ -2,8 +2,8 @@
 
 Copy on one device, paste on any other: **Mac, Windows, iPhone/iPad and Android**, over your **local network only**. No cloud, no account, end-to-end encrypted.
 
-> **Status:** Phase 0 (foundations and spikes). Read the **[build plan](docs/PLAN.md)** and the
-> **[Phase 0 results](docs/spikes/PHASE-0-RESULTS.md)**.
+> **Status:** Phase 0 (foundations and spikes) is done. Next is Phase 1: text between Mac and Windows.
+> Read the **[build plan](docs/PLAN.md)** and the **[Phase 0 results](docs/spikes/PHASE-0-RESULTS.md)**.
 
 ## How it will work
 
@@ -16,7 +16,7 @@ Copy on one device, paste on any other: **Mac, Windows, iPhone/iPad and Android*
 | Mac | automatically | automatically |
 | Windows | automatically | automatically |
 | Android | one tap (an Android 10+ rule) | automatically |
-| iPhone / iPad | open the app, Share, or a Back Tap shortcut | open the app, or a Back Tap shortcut |
+| iPhone / iPad | open the app, a Control Center button, Share, or a Back Tap shortcut | open the app, a Control Center button, or a Back Tap shortcut |
 
 Built with Flutter plus small native plugins (Swift, Kotlin, C++).
 
