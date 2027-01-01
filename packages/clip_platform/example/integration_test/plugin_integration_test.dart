@@ -4,6 +4,7 @@
 // Run on a desktop: `flutter test integration_test -d macos` (or `-d windows`).
 // The test overwrites the clipboard and restores its text at the end.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:clip_platform/clip_platform.dart';
@@ -98,6 +99,89 @@ void main() {
     expect(event.concealed, isTrue);
     expect(event.text, isNull);
   });
+
+  // Many Mac apps copy in steps: they clear the clipboard, add the text, and
+  // mark it as a password at the very end. macOS only counts the first step.
+  group('an app that copies in steps', () {
+    /// Lets another program do [steps]. Each one takes a moment.
+    Future<void> copyInSteps(
+      List<(String format, String value)> steps, {
+      required Duration pause,
+      int times = 1,
+    }) async {
+      final seconds = pause.inMilliseconds / 1000;
+      final result = await Process.run('osascript', [
+        '-l',
+        'JavaScript',
+        '-e',
+        '''
+ObjC.import('AppKit');
+const board = \$.NSPasteboard.generalPasteboard;
+for (let i = 0; i < $times; i++) {
+  board.clearContents;
+  for (const [format, value] of ${jsonEncode([
+          for (final (format, value) in steps) [format, value],
+        ])}) {
+    delay($seconds);
+    board.setStringForType(value, format);
+  }
+  delay(0.17);
+}
+''',
+      ]);
+      if (result.exitCode != 0) fail('${result.stderr}');
+    }
+
+    testWidgets('a cleared clipboard is reported, but not at once', (
+      tester,
+    ) async {
+      await Clipboard.setData(ClipboardData(text: unique('external')));
+      final watch = Stopwatch()..start();
+      await changeAndWait(() async {
+        watch.reset();
+        await copyInSteps([], pause: Duration.zero);
+      }, (e) => e.formats.isEmpty);
+      expect(watch.elapsed, greaterThan(const Duration(milliseconds: 900)));
+    });
+
+    testWidgets('its text is not missed', (tester) async {
+      final value = unique('external');
+      await changeAndWait(
+        () => copyInSteps([
+          ('public.utf8-plain-text', value),
+        ], pause: const Duration(milliseconds: 300)),
+        (e) => e.text == value,
+      );
+    });
+
+    testWidgets('its passwords are never read', (tester) async {
+      final events = <ClipboardEvent>[];
+      final subscription = clipboard
+          .watch(
+            markerFormat: marker,
+            pollInterval: const Duration(milliseconds: 100),
+          )
+          .listen(events.add);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      // The second time, the text comes late.
+      for (final late in [false, true]) {
+        await copyInSteps(
+          [
+            if (late) ('io.crossp.clipboard.test', ''),
+            ('public.utf8-plain-text', 'hunter2'),
+            (concealedFormat, ''),
+          ],
+          pause: Duration(milliseconds: late ? 35 : 15),
+          times: 20,
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await subscription.cancel();
+
+      expect(events.where((e) => e.concealed), isNotEmpty);
+      expect(events.where((e) => e.text != null), isEmpty);
+    });
+  }, skip: !Platform.isMacOS);
 
   testWidgets('another app copying the same text again is still reported', (
     tester,

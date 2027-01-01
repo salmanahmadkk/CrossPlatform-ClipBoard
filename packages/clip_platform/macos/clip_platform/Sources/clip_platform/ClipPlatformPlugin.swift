@@ -17,11 +17,22 @@ public class ClipPlatformPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     "de.petermaurer.TransientPasteboardType",
   ]
 
+  /// Apps copy in steps: they clear the pasteboard, add one type after the
+  /// other, and mark a password at the very end. Only the first step changes
+  /// `changeCount`. So the content is read only once no type was added for
+  /// this long.
+  private static let settleTime = DispatchTimeInterval.milliseconds(50)
+
+  /// How often to look again at a pasteboard without content. After that, it
+  /// was probably cleared on purpose.
+  private static let maxLooks = 20
+
   /// Optional type in which some apps name the app that copied.
   private static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
 
   private let pasteboard = NSPasteboard.general
   private var timer: Timer?
+  private var nextLook: DispatchWorkItem?
   private var lastChangeCount = 0
   private var markerType: NSPasteboard.PasteboardType?
   private var eventSink: FlutterEventSink?
@@ -129,6 +140,8 @@ public class ClipPlatformPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   private func stopWatching() {
     timer?.invalidate()
     timer = nil
+    nextLook?.cancel()
+    nextLook = nil
     if let activity = activity {
       ProcessInfo.processInfo.endActivity(activity)
       self.activity = nil
@@ -138,11 +151,38 @@ public class ClipPlatformPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
 
   private func poll() {
     let changeCount = pasteboard.changeCount
-    guard changeCount != lastChangeCount, let marker = markerType, let sink = eventSink else {
-      return
-    }
+    guard changeCount != lastChangeCount else { return }
     lastChangeCount = changeCount
-    sink(readEvent(marker: marker))
+    reportWhenComplete(looksLeft: Self.maxLooks)
+  }
+
+  private func reportWhenComplete(looksLeft: Int) {
+    let types = pasteboard.types ?? []
+    let look = DispatchWorkItem { [weak self] in
+      // If it has changed again, the next poll starts over.
+      guard let self = self, self.pasteboard.changeCount == self.lastChangeCount,
+        let marker = self.markerType, let sink = self.eventSink
+      else { return }
+      if !types.isEmpty && types == self.pasteboard.types {
+        let event = self.readEvent(marker: marker)
+        // Some apps announce a text before they add it.
+        if !Self.isTextMissing(event) { return sink(event) }
+      }
+      if looksLeft > 0 {
+        self.reportWhenComplete(looksLeft: looksLeft - 1)
+      } else {
+        sink(self.readEvent(marker: marker))
+      }
+    }
+    nextLook?.cancel()
+    nextLook = look
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleTime, execute: look)
+  }
+
+  private static func isTextMissing(_ event: [String: Any]) -> Bool {
+    let formats = event["formats"] as? [String] ?? []
+    return event["text"] == nil && event["concealed"] as? Bool == false
+      && formats.contains(NSPasteboard.PasteboardType.string.rawValue)
   }
 
   // MARK: Reading
