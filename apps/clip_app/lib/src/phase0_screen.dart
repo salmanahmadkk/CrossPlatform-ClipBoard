@@ -3,11 +3,13 @@ import 'package:clip_platform/clip_platform.dart';
 import 'package:flutter/material.dart';
 
 import 'discovery.dart';
+import 'phone_checks.dart';
 
 /// Phase 0 diagnostics: this device, devices found nearby, clipboard events.
 ///
-/// Run it on each of your devices to check discovery (Spike D) and, on Mac
-/// and Windows, the clipboard watcher (Spikes A and B).
+/// Run it on each of your devices to check discovery (Spike D), the clipboard
+/// watcher on Mac and Windows (Spikes A and B), and one-tap sending on phones
+/// (Spike E).
 class Phase0Screen extends StatelessWidget {
   const Phase0Screen({
     super.key,
@@ -15,6 +17,7 @@ class Phase0Screen extends StatelessWidget {
     required this.instanceName,
     required this.devices,
     this.clipboardEvents,
+    this.phoneChecks,
   });
 
   final DeviceIdentity identity;
@@ -24,6 +27,9 @@ class Phase0Screen extends StatelessWidget {
   /// Null on platforms without the clipboard plugin yet (iOS, Android).
   final Stream<List<ClipboardEvent>>? clipboardEvents;
 
+  /// Null on computers, where sending is automatic.
+  final PhoneChecks? phoneChecks;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -31,6 +37,14 @@ class Phase0Screen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (phoneChecks case final checks?)
+            _Section(
+              title: 'Send clipboard',
+              child: PhoneChecksSection(
+                checks: checks,
+                isAndroid: Theme.of(context).platform == TargetPlatform.android,
+              ),
+            ),
           _Section(
             title: 'This device',
             child: ListTile(
