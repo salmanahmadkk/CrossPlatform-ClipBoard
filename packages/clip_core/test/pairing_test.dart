@@ -13,6 +13,7 @@ import 'package:clip_core/src/node/messages.dart';
 import 'package:clip_core/src/pairing/pairing_code.dart';
 import 'package:clip_core/src/transport/certificate.dart';
 import 'package:clip_core/src/transport/device_server.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:test/test.dart';
 
 import 'support/cable.dart';
@@ -411,6 +412,64 @@ void main() {
     pairing.open();
     await until(() => pairing.state is PairingFailed, 'the time is up');
     expect((pairing.state as PairingFailed).problem, PairingProblem.timedOut);
+  });
+
+  test('there are 10 minutes to pick a device, and 2 to compare the code', () {
+    fakeAsync((time) {
+      final pairing = Pairing(
+        identity: pc.identity,
+        ownPort: () => 1,
+        onPaired: (_) {},
+      )..open();
+      time.elapse(const Duration(minutes: 9, seconds: 59));
+      expect(pairing.isOpen, isTrue);
+
+      // The user picks it on the other device at the last moment.
+      Call call(Map<String, Object?> body) => Call(
+        deviceId: null,
+        from: InternetAddress.loopbackIPv4,
+        body: Fields(body),
+      );
+      final nonce = '1' * 64;
+      final started = PairStarted.fromJson(
+        Fields(
+          pairing
+              .onStart(
+                call(
+                  PairStart(
+                    certificate: derFromPem(mac.identity.certificatePem),
+                    name: 'Test Mac',
+                    port: 1,
+                    commitment: pairingCommitment(
+                      initiatorId: mac.identity.deviceId,
+                      responderId: pc.identity.deviceId,
+                      initiatorNonce: nonce,
+                    ),
+                  ).toJson(),
+                ),
+              )
+              .body,
+        ),
+      );
+      final session = started.session;
+      pairing.onReveal(
+        call(PairReveal(session: session, nonce: nonce).toJson()),
+      );
+      final isWaiting = PairAnswer(session: session, answer: .waiting);
+      for (var seconds = 0; seconds < 120; seconds += 5) {
+        expect(pairing.state, isA<PairingCompare>());
+        pairing.onAnswer(call(isWaiting.toJson()));
+        time.elapse(const Duration(seconds: 5));
+      }
+      expect(
+        pairing.state,
+        isA<PairingFailed>().having(
+          (state) => state.problem,
+          'problem',
+          PairingProblem.timedOut,
+        ),
+      );
+    });
   });
 
   // Worked out with a few lines of Python, see docs/PROTOCOL.md.

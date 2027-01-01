@@ -97,12 +97,15 @@ class Nearby {
       final before = _seen[device.instanceName];
       if (before != null && before.device.sameAs(device)) continue;
       before?.identifying.stop();
-      final seen = _seen[device.instanceName] = _Seen(device);
+      final seen = _seen[device.instanceName] = _Seen(device)
+        ..candidate = before?.candidate;
       seen.identifying = RetryLoop(
         job: () => _identify(seen),
         pauses: _retryPauses,
       )..start();
+      if (_asking != null) unawaited(_ask(seen));
     }
+    _updateCandidates();
   }
 
   /// Finds out again who the devices are, for example on another network.
@@ -143,39 +146,61 @@ class Nearby {
   void askForNames(bool on, {Duration interval = const Duration(seconds: 2)}) {
     if (on == (_asking != null)) return;
     if (on) {
-      _asking = Timer.periodic(interval, (_) => unawaited(_askAll()));
-      unawaited(_askAll());
+      _asking = Timer.periodic(interval, (_) => _askAll());
+      _askAll();
     } else {
       _asking?.cancel();
       _asking = null;
-      _setCandidates(const []);
+      for (final seen in _seen.values) {
+        seen.candidate = null;
+      }
+      _updateCandidates();
     }
   }
 
-  Future<void> _askAll() async {
-    final round = _asking;
-    final answers = await Future.wait(_seen.values.toList().map(_ask));
-    if (round == null || !identical(round, _asking)) return;
-    final byId = {
-      for (final candidate in answers.nonNulls) candidate.deviceId: candidate,
-    };
-    _setCandidates(List.unmodifiable(byId.values));
+  void _askAll() {
+    for (final seen in _seen.values) {
+      unawaited(_ask(seen));
+    }
   }
 
-  void _setCandidates(List<PairingCandidate> candidates) {
+  /// Asks one device, unless it still hasn't answered the last time. A phone
+  /// that is half asleep must not hold back the others.
+  Future<void> _ask(_Seen seen) async {
+    if (seen.isAsked || seen.deviceId == _ownDeviceId) return;
+    seen.isAsked = true;
+    final candidate = await _candidateAt(seen.device);
+    seen.isAsked = false;
+    // By now, pairing may be closed, or the device found at another address.
+    if (_asking == null) return;
+    if (!identical(_seen[seen.device.instanceName], seen)) return;
+    seen.candidate = candidate;
+    _updateCandidates();
+  }
+
+  void _updateCandidates() {
+    final ready = {
+      for (final seen in _seen.values)
+        ?seen.candidate?.deviceId: ?seen.candidate,
+    };
+    final before = _candidates;
+    _candidates = List.unmodifiable([
+      // New ones go to the end: the user may be about to click another one.
+      for (final shown in before) ?ready.remove(shown.deviceId),
+      ...ready.values,
+    ]);
     String key(List<PairingCandidate> list) =>
         list.map((c) => [c.deviceId, c.name, ...c.endpoints].join(' ')).join();
-    final changed = key(candidates) != key(_candidates);
-    _candidates = candidates;
-    if (changed) _onCandidatesChanged();
+    if (key(_candidates) != key(before)) _onCandidatesChanged();
   }
 
-  Future<PairingCandidate?> _ask(_Seen seen) async {
-    if (seen.deviceId == _ownDeviceId) return null;
+  /// What [device] says. Null if pairing isn't open there, or if it doesn't
+  /// answer.
+  Future<PairingCandidate?> _candidateAt(NearbyDevice device) async {
     String? deviceId;
     final client = DeviceClient(
       context: anonymousSecurityContext(),
-      endpoints: () => seen.device.endpoints,
+      endpoints: () => device.endpoints,
       accept: (id) => id != _ownDeviceId,
       onConnected: (connection) => deviceId = connection.deviceId,
     );
@@ -186,7 +211,7 @@ class Nearby {
       return PairingCandidate(
         deviceId: deviceId!, // From its certificate, not what it says.
         name: name,
-        endpoints: seen.device.endpoints,
+        endpoints: device.endpoints,
       );
     } on Exception {
       return null;
@@ -210,4 +235,10 @@ class _Seen {
 
   /// Known once it has answered.
   String? deviceId;
+
+  /// What it said the last time, if it is ready to pair.
+  PairingCandidate? candidate;
+
+  /// We are waiting for it to say so.
+  bool isAsked = false;
 }

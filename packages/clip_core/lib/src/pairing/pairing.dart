@@ -100,7 +100,8 @@ class Pairing {
     required this.identity,
     required this._ownPort,
     required this._onPaired,
-    this.openFor = const Duration(minutes: 2),
+    this.openFor = const Duration(minutes: 10),
+    this.compareFor = const Duration(minutes: 2),
     this.askEvery = const Duration(milliseconds: 300),
     this.patience = const Duration(seconds: 10),
   });
@@ -109,8 +110,12 @@ class Pairing {
   final int Function() _ownPort;
   final void Function(PairedDevice device) _onPaired;
 
-  /// How long the user has to pick a device, and then to compare the code.
+  /// How long the user has to pick a device. The other one may be in another
+  /// room, and pairing has to be opened there too.
   final Duration openFor;
+
+  /// How long the user then has to compare the code.
+  final Duration compareFor;
 
   /// How often the initiator asks if the user has answered on the other side.
   final Duration askEvery;
@@ -151,7 +156,7 @@ class Pairing {
     _requests = 0;
     _request = null;
     _dropAttempt();
-    _startDeadline();
+    _startDeadline(openFor);
     _set(const PairingOpen());
   }
 
@@ -382,7 +387,7 @@ class Pairing {
 
   void _show(_Session session) {
     _session = session;
-    _startDeadline();
+    _startDeadline(compareFor);
     if (!session.isInitiator) _startSilenceTimer(session);
     _set(session.toState());
   }
@@ -423,9 +428,9 @@ class Pairing {
     _attempt = null;
   }
 
-  void _startDeadline() {
+  void _startDeadline(Duration time) {
     _deadline?.cancel();
-    _deadline = Timer(openFor, () => _end(const PairingFailed(.timedOut)));
+    _deadline = Timer(time, () => _end(const PairingFailed(.timedOut)));
   }
 
   void _startSilenceTimer(_Session session) {

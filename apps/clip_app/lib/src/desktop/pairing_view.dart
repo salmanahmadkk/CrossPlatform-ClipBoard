@@ -260,7 +260,7 @@ String _explain(
     'You said that the codes are not the same. If that was a mistake, '
         'try again.',
   .cancelledThere => 'Pairing was cancelled on the other device.',
-  .timedOut => 'It took longer than 2 minutes.',
+  .timedOut => 'It took too long. Try again on both devices.',
   .tooManyRequests => 'Too many devices asked to pair. Is this network safe?',
   .unreachable =>
     'The other device does not answer. Are both in the same network? If '

@@ -217,8 +217,8 @@ class _PairCommand extends _OnlineCommand {
         unawaited(pairing.connect([address]));
       } else {
         console.say(
-          'Waiting 2 minutes. Open "Pair a device" on the other device, and '
-          'enter one of these addresses there:',
+          'Waiting ${pairing.openFor.inMinutes} minutes. Open "Pair a device" '
+          'on the other device, and enter one of these addresses there:',
         );
         await sayAddresses(node);
       }

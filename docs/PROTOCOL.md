@@ -229,8 +229,9 @@ IDs and nonces are in lowercase hex. Test vector: idI = `aa` × 32, idR = `bb` �
 `01` × 32 and nonceR = `02` × 32 give the code `185107` and the commitment
 `982cbb33a1e4f53fbe7cb36095377d1b2049529f11a7806cb4762ef921648187`.
 
-- Pairing closes by itself after 2 minutes, and after 10 `start` requests. The users then have
-  2 minutes to compare the code. If the other device is silent for 10 seconds, pairing fails.
+- Pairing closes by itself after 10 minutes, so that there is time to walk to the other device, and
+  after 10 `start` requests. Once the code is there, the users have 2 minutes to compare it. If the
+  other device is silent for 10 seconds, pairing fails.
 - Closing pairing, or any error, counts as `different`.
 - If both users pick each other at the same moment, the device with the lower ID answers `busy`
   and stays the initiator.

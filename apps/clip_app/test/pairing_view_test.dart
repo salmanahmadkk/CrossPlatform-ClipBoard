@@ -131,6 +131,8 @@ void main() {
       explanations.add(texts[1]);
     }
     expect(explanations, hasLength(PairingProblem.values.length));
+    // Picking a device and comparing the code have different time limits.
+    expect(explanations, isNot(contains(contains('minutes'))));
     await tester.tap(find.text('Try again'));
     await tester.tap(find.text('Close'));
     expect(actions, ['open', 'close']);

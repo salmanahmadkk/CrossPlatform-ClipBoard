@@ -71,7 +71,7 @@ commitment, and whoever speaks second hasn't seen the other number yet. So every
 - The attacker can look at the responder's answer before showing a code there, and start again if it
   doesn't fit. That's why pairing closes after **10 requests**: at most 1 in 100,000 each time the user
   opens pairing.
-- Only the user opens pairing. It closes by itself after 2 minutes.
+- Only the user opens pairing. It closes by itself after 10 minutes, or 2 minutes after a code has appeared.
 - While a code is on the screen, no other device can replace it. Otherwise the user could say "same" to
   the wrong one.
 - **Nothing is saved before both users have said "same".** Until then, the device name isn't proven
@@ -149,7 +149,7 @@ still need tests.
   the same everywhere. It says nothing about the person or the device. Someone who only listens can't see it:
   TLS 1.3 encrypts the certificates.
 - A device tells its name only to paired devices, and **to everyone in the network while the user has pairing
-  open** (at most 2 minutes). Otherwise the user couldn't pick it from a list.
+  open** (at most 10 minutes). Otherwise the user couldn't pick it from a list.
 - No analytics or telemetry. Clipboard history stays on the device.
 - Logs must never contain clipboard contents or keys. The app's window shows only how long a copy was, never
   the text. Two development tools can show text, on the screen only: the phone test app, and
