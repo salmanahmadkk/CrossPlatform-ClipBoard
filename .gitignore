@@ -1,0 +1,21 @@
+# OS and editors
+.DS_Store
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.history/
+
+# Dart and Flutter
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+coverage/
+*.log
+
+# clipctl local identity/peer data and compiled binaries
+.clipctl/
+/clipctl
+/clipctl.exe

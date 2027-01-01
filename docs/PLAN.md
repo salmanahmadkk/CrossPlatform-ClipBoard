@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.1 (18 Dec 2026), for review |
+| **Status** | v0.2 (18 Dec 2026): Phase 0 in progress |
 | **Tech stack** | Flutter (Dart) + small native plugins (Swift, Kotlin, C++) |
 | **First milestone** | Mac ⇄ Windows text sync |
 | **Distribution** | Open source, direct downloads |
@@ -32,6 +32,12 @@
 | D4 | Network scope | **Same local network only**: Wi-Fi or Ethernet on the same router. No relay server, no internet needed | Requirement |
 | D5 | Trust model | **Pair once → device group.** Everything is end-to-end encrypted (TLS 1.3, pinned device keys) | Takes the place of Apple's "same Apple Account" |
 | D6 | Default behavior | **Automatic.** The latest copy on any device becomes the clipboard on all the others. Each device can be switched on/off, and there is a global **Pause** | Same feel as Apple |
+| D7 | Name and IDs | **CrossPlatform ClipBoard**, app ID `io.crossp.clipboard`, mDNS `_cpclipboard._tcp`, clipboard marker `io.crossp.clipboard.clip-id`, default port `47873`. All in `packages/clip_core/lib/src/app_ids.dart` | Decided 18 Dec 2026 |
+| D8 | License | **Apache-2.0** | Permissive, with a patent grant |
+| D9 | macOS App Sandbox | **Off.** Hardened Runtime + notarization instead | Direct distribution, and a sandboxed app can't read files copied in Finder in the background |
+| D10 | Plugin structure | **One multi-platform plugin** (`clip_platform`) instead of a federated plugin | Simpler. Nobody else will add platform implementations |
+| D11 | Transport security | **Standard mutual TLS 1.3**: paired certificates are the only trust anchors, clients pin the server's key. Device ID = SHA-256 of the public key | Spike C passed on macOS and Windows; strangers are rejected during the TLS handshake |
+| D12 | Tests and builds | **Run locally.** Tests, lint and debug builds run on the developer's machine before every push. GitHub Actions is only for signed release builds, started by hand | Project rule |
 
 ---
 
@@ -152,7 +158,7 @@ sequenceDiagram
 
 1. **Bonjour / mDNS (primary):** each device advertises `_cpclipboard._tcp` (a placeholder until we have a product name) with a TXT record holding the device ID, protocol version and port. The `bonsoir` Flutter plugin uses each OS's own service: Bonjour on Apple, `NsdManager` on Android, the WinDNS API on Windows.
 2. **UDP multicast announcements (fallback, desktop + Android):** similar to LocalSend's discovery, for networks where mDNS is unreliable. iOS needs a special Apple entitlement for raw multicast, so the iPhone uses Bonjour only.
-3. **Manual:** "Add device by IP", and QR codes that contain the addresses. Every device remembers its peers' last addresses and checks them again after network changes and sleep/wake.
+3. **Manual:** "Add device by IP", and QR codes that contain the addresses. Every device remembers its peers' last addresses and checks them again after network changes and sleep/wake. A device can have several addresses (Ethernet and Wi-Fi), so try them all.
 4. **Privacy:** the advertisement contains a random device ID, not your name. Names are exchanged only over encrypted connections between paired devices.
 
 ### 5.2 Transport
@@ -160,7 +166,7 @@ sequenceDiagram
 - Every device runs a small **HTTPS server** and is also a **client**, the same model LocalSend uses. Push = `POST` to each online peer. Keep-alive connections keep it fast.
 - On first launch each device creates its own **ECDSA P-256 key and self-signed certificate**, stored in the OS secure store (Keychain, Android Keystore, Windows DPAPI/Credential Manager via `flutter_secure_storage`). **Device ID = SHA-256 of the public key.**
 - **TLS 1.3 with mutual authentication and pinned keys.** A device accepts connections only from keys it has paired with. No certificate authorities, no "trust on first use".
-  - ⚠️ **Spike C must confirm** that Dart's TLS server accepts a self-signed client certificate once it is added as trusted. **Fallback:** the client still pins the server's key, and proves its own identity by signing a fresh per-connection challenge with its device key (authentication at the application level).
+  - ✅ **Spike C confirmed** on macOS and Windows that Dart's TLS server accepts a self-signed client certificate once it is added as trusted, and rejects all others. The planned fallback (signing a challenge at the application level) isn't needed.
 - Metadata is JSON, data is binary. Downloads support **HTTP Range**, so they can resume.
 
 ### 5.3 API v1 (sketch; the full spec goes in `docs/PROTOCOL.md`)
@@ -290,7 +296,7 @@ The `super_clipboard` plugin does most of the reading and writing. It supports m
 - `OpenClipboard` fails while another app holds the clipboard, so retry with backoff.
 - **Writer:** every format plus our registered marker format. Large items use **delayed rendering** (`SetClipboardData(format, NULL)` + `WM_RENDERFORMAT`). Files use **virtual files** (OLE `IDataObject`).
 - No taskbar button, lives in the tray (`tray_manager`, `window_manager`). Starts at login through the `HKCU\…\Run` key (`launch_at_startup`).
-- **Firewall:** the first time the app listens on a port, Windows Defender Firewall asks for permission. The installer adds an inbound rule for **Private networks only**.
+- **Firewall:** the first time the app listens on a port, Windows Defender Firewall asks for permission. The installer adds an inbound rule for **Private networks only**. If the user closes the prompt without allowing the app, Windows adds *block* rules: the PC can still send but never receives, and nothing says so (seen in Phase 0). The app has to notice this and show how to fix it.
 - Ship a signed installer (MSIX or Inno Setup/NSIS) on GitHub Releases and winget. Signing options: SignPath Foundation (free for open-source projects) or a regular code-signing certificate. Auto-update with WinSparkle (`auto_updater`).
 
 ### Android
@@ -331,25 +337,22 @@ Flutter supports Linux, and clipboard watching works on X11. On Wayland, backgro
 CrossPlatform-ClipBoard/
 ├── apps/
 │   └── clip_app/                    # the Flutter app: macOS, Windows, Android, iOS (Linux later)
-│       ├── lib/                     # UI: onboarding, devices, pairing, history, settings, tray/menu bar
-│       ├── macos/  windows/  android/  ios/
-│       └── ios/ShareExtension/, ios/ClipIntents/   # Swift-only targets that use ClipLite
+│       ├── lib/                     # Phase 0: diagnostics screen + Bonjour discovery
+│       ├── integration_test/        # discovery test (Spike D)
+│       └── macos/  windows/  android/  ios/
 ├── packages/
-│   ├── clip_core/                   # pure Dart: identity, discovery API, pairing, HTTPS transport,
-│   │                                #   sync engine, transfers, history
-│   ├── clip_platform/               # federated Flutter plugin (Dart API used by the app)
-│   │   ├── clip_platform_macos/     # Swift: changeCount watcher, writer, markers, concealed types
-│   │   ├── clip_platform_windows/   # C++: AddClipboardFormatListener, formats, virtual files
-│   │   ├── clip_platform_android/   # Kotlin: foreground service, tile, share target, invisible activity
-│   │   └── clip_platform_ios/       # Swift: pasteboard read/write, UIPasteControl bridge
-│   └── ClipLite/                    # Swift package: minimal client (send + fetch latest) for iOS extensions
+│   ├── clip_core/                   # pure Dart: app IDs, device identity, TLS helpers
+│   │                                #   (later: pairing, sync engine, transfers, history)
+│   ├── clip_platform/               # Flutter plugin: clipboard watch/write, markers, sensitive flags
+│   │   ├── macos/                   # Swift: changeCount polling, NSPasteboardItem writes
+│   │   ├── windows/                 # C++: AddClipboardFormatListener, registered marker format
+│   │   └── example/                 # demo app + integration tests (Spikes A and B)
+│   └── ClipLite/                    # (Phase 4) Swift client for iOS extensions
 ├── tools/
-│   └── clipctl/                     # Dart CLI "fake device" for tests and debugging (runs on Linux too)
-├── docs/
-│   ├── PLAN.md                      # this file
-│   ├── PROTOCOL.md                  # wire protocol spec (Phase 0)
-│   └── SECURITY.md                  # threat model + pairing design (Phase 0)
-└── .github/workflows/               # CI: analyze, test, build per OS
+│   └── clipctl/                     # Dart CLI "fake device" (Phase 0 Mac ⇄ Windows check)
+└── docs/
+    ├── PLAN.md  PROTOCOL.md  SECURITY.md
+    └── spikes/PHASE-0-RESULTS.md
 ```
 
 Use **Dart pub workspaces** (built into Dart 3.6+) for the monorepo.
@@ -378,16 +381,17 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 
 ### Phase 0: Foundations & spikes (1–2 weeks)
 
-- [ ] Pick the product name, bundle IDs, mDNS service name and license.
-- [ ] Monorepo scaffold (pub workspace), lints, GitHub Actions CI (analyze + test, macOS and Windows builds).
-- [ ] **Spike A (macOS):** Swift `changeCount` watcher + writer with marker → events in Dart.
-- [ ] **Spike B (Windows):** C++ `AddClipboardFormatListener` + writer with marker → events in Dart.
-- [ ] **Spike C (the riskiest one):** Dart HTTPS server and client with self-signed certificates and **mutual TLS with pinning** between the Mac and the Windows PC. If the server can't accept self-signed client certificates, switch to the signed-challenge fallback ([5.2](#52-transport)).
-- [ ] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt.
+- [x] Pick the product name, bundle IDs, mDNS service name and license (D7, D8).
+- [x] Monorepo scaffold (pub workspace) and lints. Tests, lint and debug builds run locally before every push (D12).
+- [x] **Spike A (macOS):** Swift `changeCount` watcher + writer with marker → events in Dart.
+- [x] **Spike B (Windows):** C++ `AddClipboardFormatListener` + writer with marker → events in Dart.
+- [x] **Spike C (the riskiest one):** Dart HTTPS server and client with self-signed certificates and **mutual TLS with pinning** between the Mac and the Windows PC. If the server can't accept self-signed client certificates, switch to the signed-challenge fallback ([5.2](#52-transport)).
+- [ ] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt. *(Mac ⇄ Windows works; Android and iPhone are left.)*
 - [ ] **Spike E (de-risk mobile early):** Android tile → invisible activity → clipboard read. iOS Shortcut chains *Get Clipboard → our App Intent* and *our intent → Copy to Clipboard*.
-- [ ] Write `docs/PROTOCOL.md` v0 and `docs/SECURITY.md`.
+- [x] Write `docs/PROTOCOL.md` v0 and `docs/SECURITY.md`.
+- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes A, B and C pass on Mac and Windows, and the two find each other. Real messages go both ways between the Mac and the PC over mutual TLS. Left: discovery on Android and iPhone, and Spike E.
 
-**Exit:** a Mac and a Windows PC exchange a message securely, and every spike result is written down.
+**Exit:** a Mac and a Windows PC exchange a message securely (✅ 31 Dec 2026), and every spike result is written down (Spike E is left).
 
 ### Phase 1: MVP, Mac ⇄ Windows text (3–4 weeks)
 
@@ -395,7 +399,8 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 - [ ] Pairing v1: 6-digit code comparison (desktop ↔ desktop).
 - [ ] `clip_platform` for macOS and Windows: text read/write, watcher, marker, sensitive-content flags.
 - [ ] Menu bar (macOS) / tray (Windows): devices, Pair, Pause, Quit. Start at login. First-run onboarding.
-- [ ] `clipctl` fake device + automated two-device tests in CI.
+- [ ] `clipctl` fake device + automated two-device tests.
+- [ ] Tell the user when Windows Firewall blocks the app from receiving, and how to allow it.
 - [ ] Dev builds: notarized DMG, Windows installer.
 
 **Exit (demo):** copy text on the Mac → `Ctrl+V` on Windows within ~0.3 s, and the other way round. Still works after sleep/wake, a Wi-Fi change and a reboot.
@@ -457,7 +462,7 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 ## 12. Testing & quality targets
 
 - **Unit tests (`clip_core`):** message encoding, clock ordering, de-dup and echo prevention, expiry, pairing-code derivation (test vectors shared with `ClipLite`), the file-name cleaner.
-- **Integration tests in CI:** several in-process devices on localhost with fake clipboards, on every pull request.
+- **Integration tests:** several in-process devices on localhost with fake clipboards, run locally before every push.
 - **`clipctl` scenarios** against the real apps.
 - **Device matrix before each release:** macOS 14 / 15 / 26 · Windows 10 22H2 / 11 · Android 10 / 13 / 15 / 16 / 17 · iOS 17 / 18 / 26. Networks: home router, mesh, guest Wi-Fi (isolation), phone hotspot.
 - **Targets:**
@@ -492,9 +497,9 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 
 | # | Question | Proposal |
 |---|---|---|
-| Q1 | **Product name?** It's used in bundle IDs, the mDNS service name and clipboard marker names | Decide before Phase 0 ends (`CrossPlatform ClipBoard` and `_cpclipboard._tcp` are placeholders) |
+| Q1 | **Product name?** | ✅ Decided: keep **CrossPlatform ClipBoard**, app ID `io.crossp.clipboard` (D7) |
 | Q2 | **How will iPhone users install it?** iOS has no general sideloading. Options: TestFlight (paid Apple developer account; builds expire after 90 days), the App Store (open-source apps such as LocalSend and KDE Connect are there for free), or build-from-source only. The Apple Developer Program (US$99/year) is needed anyway to notarize the Mac app | TestFlight during development → free App Store release at v1.0. Desktop and Android stay direct-download |
-| Q3 | **License?** | Apache-2.0 (permissive, used by LocalSend) or a GPL license (copyleft, used by KDE Connect) |
+| Q3 | **License?** | ✅ Decided: **Apache-2.0** (D8) |
 | Q4 | **Minimum OS versions?** | macOS 13+, Windows 10 22H2+, Android 10+ (API 29), iOS 17+ |
 | Q5 | **History on by default?** | On, 50 items / 24 h, local only, easy to turn off |
 | Q6 | **Send to all devices, or pick one?** | All by default, with per-device on/off |
