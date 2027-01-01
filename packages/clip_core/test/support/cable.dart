@@ -30,7 +30,9 @@ class Cable {
     final Socket far;
     try {
       far = await Socket.connect(target.host, target.port);
-    } on SocketException {
+    } on Exception {
+      // Mostly a SocketException. But if the connection is reset at once, dart:io
+      // throws a bare OSError.
       return near.destroy();
     }
     final wire = _Wire(near, far);
