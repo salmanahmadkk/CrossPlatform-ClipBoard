@@ -5,6 +5,8 @@ import 'package:basic_utils/basic_utils.dart';
 import 'package:crypto/crypto.dart';
 import 'package:pointycastle/asn1.dart';
 
+import 'transport/certificate.dart';
+
 /// Settings for a device certificate.
 ///
 /// Spike C compares these profiles across operating systems, because the TLS
@@ -132,13 +134,7 @@ class DeviceIdentity {
 /// DER-encoded X.509 certificate.
 String deviceIdFromCertificateDer(Uint8List der) {
   final certificate = ASN1Parser(der).nextObject() as ASN1Sequence;
-  final tbsCertificate = certificate.elements!.first as ASN1Sequence;
-  final fields = tbsCertificate.elements!;
-  // TBSCertificate: [0] version (optional), serialNumber, signature, issuer,
-  // validity, subject, subjectPublicKeyInfo, ...
-  final hasVersion = fields.first.tag == 0xA0;
-  final subjectPublicKeyInfo = fields[hasVersion ? 6 : 5];
-  return sha256.convert(subjectPublicKeyInfo.encodedBytes!).toString();
+  return sha256.convert(publicKeyInfo(certificate)).toString();
 }
 
 /// Device ID of a PEM-encoded X.509 certificate.

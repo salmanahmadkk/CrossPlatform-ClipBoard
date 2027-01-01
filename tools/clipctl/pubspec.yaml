@@ -1,5 +1,5 @@
 name: clipctl
-description: Command-line "fake device" for CrossPlatform ClipBoard - used for tests, debugging and the Phase 0 Mac-Windows connection check.
+description: A device for CrossPlatform ClipBoard without a screen, to test the app with.
 version: 0.0.1
 publish_to: none
 resolution: workspace

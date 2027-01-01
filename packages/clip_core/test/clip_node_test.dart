@@ -1,0 +1,579 @@
+// Complete devices that talk to each other over real TLS connections, on this
+// computer.
+@TestOn('vm')
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:clip_core/clip_core.dart';
+import 'package:clip_core/src/node/messages.dart';
+import 'package:test/test.dart';
+
+import 'support/cable.dart';
+import 'support/impostor.dart';
+import 'support/test_device.dart';
+
+void main() {
+  late TestDevice mac;
+  late TestDevice pc;
+
+  setUp(() {
+    mac = TestDevice('Test Mac');
+    pc = TestDevice('Test PC');
+    addTearDown(mac.dispose);
+    addTearDown(pc.dispose);
+  });
+
+  group('two paired devices', () {
+    setUp(() => startPaired([mac, pc]));
+
+    test('a copy arrives on the other one, in both directions', () async {
+      mac.clipboard.copy('from the Mac: ünïcödé 😀');
+      await until(() => pc.received.isNotEmpty, 'the PC has the text');
+      expect(pc.clipboard.text, 'from the Mac: ünïcödé 😀');
+
+      pc.clipboard.copy('from the PC');
+      await until(() => mac.received.isNotEmpty, 'the Mac has the text');
+      expect(mac.clipboard.text, 'from the PC');
+
+      final sent = mac.events.whereType<ClipSent>().single;
+      expect(sent.device.name, 'Test PC');
+      expect(sent.result, ClipResult.applied);
+    });
+
+    test('a clip does not bounce back', () async {
+      mac.clipboard.copy('one');
+      await until(() => pc.received.isNotEmpty, 'the PC has the text');
+      await settle();
+      expect(pc.events.whereType<ClipSent>(), isEmpty);
+      expect(mac.events.whereType<ClipReceived>(), isEmpty);
+    });
+
+    test('of many quick copies, the last one stays', () async {
+      for (var i = 0; i < 30; i++) {
+        mac.clipboard.copy('copy $i');
+      }
+      await until(
+        () => pc.clipboard.text == 'copy 29',
+        'the last one is there',
+      );
+      await settle();
+      expect(pc.clipboard.text, 'copy 29');
+    });
+
+    test('a password stays where it was copied', () async {
+      mac.clipboard.copy('hunter2', concealed: true);
+      await settle();
+      expect(pc.events.whereType<ClipReceived>(), isEmpty);
+      expect(
+        mac.events.whereType<CopyKept>().single.reason,
+        KeepReason.concealed,
+      );
+    });
+
+    test('the longest text arrives, even if JSON must escape it', () async {
+      // Each of these takes 6 bytes in JSON.
+      final text = '\u0001' * mac.rules.maxCharacters;
+      mac.clipboard.copy(text);
+      await until(() => pc.received.isNotEmpty, 'the PC has the text');
+      expect(pc.clipboard.text == text, isTrue);
+    });
+
+    test('Windows line ends become Unix line ends on the way', () async {
+      pc.clipboard.copy('a\r\nb');
+      await until(() => mac.received.isNotEmpty, 'the Mac has the text');
+      expect(mac.clipboard.text, 'a\nb');
+    });
+
+    test('nothing is sent or applied while sync is paused', () async {
+      pc.node.paused = true;
+      mac.clipboard.copy('while the PC is paused');
+      await until(
+        () => mac.events.whereType<ClipSent>().isNotEmpty,
+        'the PC has answered',
+      );
+      expect(mac.events.whereType<ClipSent>().single.result, ClipResult.paused);
+      expect(pc.clipboard.text, isNull);
+
+      pc.clipboard.copy('stays on the PC');
+      await settle();
+      expect(mac.clipboard.text, 'while the PC is paused');
+    });
+
+    test('a device that discovery loses is asked if it is there', () async {
+      NearbyDevice advert(TestDevice device) => NearbyDevice(
+        instanceName: 'cpclip-${device.identity.shortId}',
+        addresses: const ['127.0.0.1'],
+        port: device.node.port,
+      );
+      mac.node.updateNearby([advert(mac), advert(pc)]);
+      await settle();
+      mac.events.clear();
+      mac.node.updateNearby([advert(mac)]);
+      await settle();
+      expect(mac.events.whereType<PeersChanged>(), isNotEmpty);
+      expect(mac.statusOf(pc), PeerStatus.connected);
+
+      mac.node.updateNearby([advert(mac), advert(pc)]);
+      await settle();
+      await pc.stop();
+      mac.node.updateNearby([advert(mac)]);
+      await until(() => mac.statusOf(pc) == .offline, 'the PC is missed');
+    });
+
+    test(
+      'a device that was forgotten gets nothing and can send nothing',
+      () async {
+        pc.node.forget(mac.identity.deviceId);
+        expect(pc.store.loadDevices(), isEmpty);
+
+        pc.clipboard.copy('not for the Mac');
+        mac.clipboard.copy('not for the PC');
+        await until(
+          () => mac.statusOf(pc) == .notPairedThere,
+          'the Mac knows that it was forgotten',
+        );
+        expect(pc.received, isEmpty);
+        expect(mac.received, isEmpty);
+
+        // After a restart, the PC already refuses it in the TLS handshake.
+        final port = pc.node.port;
+        await pc.stop();
+        mac.node.reconnect();
+        await until(() => mac.statusOf(pc) == .offline, 'the PC is missed');
+        await pc.start(port: port);
+        mac.node.reconnect();
+        await until(
+          () => mac.statusOf(pc) == .notPairedThere,
+          'the Mac knows it again',
+        );
+      },
+    );
+  });
+
+  test('three devices all get a copy', () async {
+    final phone = TestDevice('Test phone');
+    addTearDown(phone.dispose);
+    await startPaired([mac, pc, phone]);
+
+    for (final (from, text) in [(mac, 'a'), (pc, 'b'), (phone, 'c')]) {
+      from.clipboard.copy(text);
+      await until(
+        () => [mac, pc, phone].every((d) => d.clipboard.text == text),
+        'everyone has "$text"',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  });
+
+  for (final (name, error) in [
+    ('an hour slow', const Duration(hours: -1)),
+    ('a day fast', const Duration(days: 1)),
+  ]) {
+    test('copies work both ways when one clock is $name', () async {
+      pc.clockError = error;
+      await startPaired([mac, pc]);
+      for (var i = 0; i < 3; i++) {
+        mac.clipboard.copy('mac $i');
+        await until(() => pc.clipboard.text == 'mac $i', 'the PC has it');
+        pc.clipboard.copy('pc $i');
+        await until(() => mac.clipboard.text == 'pc $i', 'the Mac has it');
+      }
+    });
+  }
+
+  group('a device that is away', () {
+    late int pcPort;
+
+    setUp(() async {
+      await startPaired([mac, pc]);
+      pcPort = pc.node.port;
+      await pc.stop();
+    });
+
+    test('gets the copy when it comes back', () async {
+      mac.clipboard.copy('for later');
+      await until(() => mac.statusOf(pc) == .offline, 'the PC is missed');
+      await pc.start(port: pcPort);
+      await until(() => pc.clipboard.text == 'for later', 'the PC has it');
+    });
+
+    test('gets it at once when it comes back at another address', () async {
+      mac.clipboard.copy('for later');
+      await until(() => mac.statusOf(pc) == .offline, 'the PC is missed');
+      await pc.start(); // On another port. Its hello tells the Mac.
+      expect(pc.node.port, isNot(pcPort));
+      await until(() => pc.clipboard.text == 'for later', 'the PC has it');
+      expect(mac.statusOf(pc), PeerStatus.connected);
+    });
+
+    test('does not get it if sync was paused meanwhile', () async {
+      mac.clipboard.copy('changed my mind');
+      await until(() => mac.statusOf(pc) == .offline, 'the PC is missed');
+      mac.node.paused = true;
+      mac.node.paused = false;
+      await pc.start(port: pcPort);
+      await until(() => mac.statusOf(pc) == .connected, 'the PC is back');
+      await settle();
+      expect(pc.clipboard.text, isNull);
+    });
+
+    test('does not get a copy that is too old by then', () async {
+      mac.clipboard.copy('too old');
+      await until(() => mac.statusOf(pc) == .offline, 'the PC is missed');
+      mac.clockError = const Duration(minutes: 3); // 3 minutes go by.
+      await until(
+        () => mac.events.whereType<ClipNotSent>().isNotEmpty,
+        'the Mac stops trying',
+      );
+      await pc.start(port: pcPort);
+      await until(() => mac.statusOf(pc) == .connected, 'the PC is back');
+      await settle();
+      expect(pc.clipboard.text, isNull);
+    });
+
+    test('keeps its own newer copy', () async {
+      mac.clipboard.copy('older');
+      await until(() => mac.statusOf(pc) == .offline, 'the PC is missed');
+      // 30 seconds later, the user copies something on the PC.
+      pc.clockError = mac.clockError = const Duration(seconds: 30);
+      await pc.start(port: pcPort);
+      pc.clipboard.copy('newer');
+      await until(() => mac.clipboard.text == 'newer', 'the Mac has it');
+      await settle();
+      expect(pc.clipboard.text, 'newer');
+    });
+  });
+
+  test('a device is found at whichever of its addresses works', () async {
+    pc.remember([mac.asPaired()]);
+    await pc.start();
+
+    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final closedPort = closed.port;
+    await closed.close();
+    mac.remember([
+      pc.asPaired(
+        at: [
+          const Endpoint('192.0.2.1', 9), // Nothing ever answers there.
+          Endpoint('127.0.0.1', closedPort), // Refuses at once.
+          pc.endpoint,
+        ],
+      ),
+    ]);
+    await mac.start();
+    final watch = Stopwatch()..start();
+    mac.clipboard.copy('found you');
+    await until(() => pc.clipboard.text == 'found you', 'the PC has it');
+    expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+
+    // Next time it starts with the address that worked.
+    await until(
+      () => mac.store.loadDevices().single.endpoints.first == pc.endpoint,
+      'the address is remembered',
+    );
+  });
+
+  test('a connection that died without a word is replaced', () async {
+    await pc.start();
+    final cable = await Cable.to(pc.endpoint);
+    addTearDown(cable.dispose);
+    await pc.stop();
+    pc.remember([mac.asPaired(at: const [])]);
+    await pc.start(port: cable.target.port);
+    mac.remember([
+      pc.asPaired(at: [cable.endpoint]),
+    ]);
+    await mac.start();
+    mac.clipboard.copy('first');
+    await until(() => pc.clipboard.text == 'first', 'the PC has it');
+
+    // Like a PC that fell asleep and woke up: the old connection looks open,
+    // but nothing comes through any more.
+    cable.freezeOpenConnections();
+    mac.clipboard.copy('second');
+    await until(() => pc.clipboard.text == 'second', 'the PC has it');
+
+    // If we know that we were asleep, we don't even try the old one.
+    cable.freezeOpenConnections();
+    mac.node.reconnect();
+    final watch = Stopwatch()..start();
+    mac.clipboard.copy('third');
+    await until(() => pc.clipboard.text == 'third', 'the PC has it');
+    expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+  });
+
+  test('another device at the old address gets nothing', () async {
+    final stranger = TestDevice('Stranger');
+    addTearDown(stranger.dispose);
+    await stranger.start();
+    mac.remember([
+      pc.asPaired(at: [stranger.endpoint]),
+    ]);
+    await mac.start();
+    mac.clipboard.copy('only for the PC');
+    await until(() => mac.statusOf(pc) == .offline, 'the Mac has noticed');
+    await settle();
+    expect(stranger.events, isEmpty);
+  });
+
+  test('a stranger that shows the certificate of a paired device '
+      'gets nothing', () async {
+    await startPaired([mac, pc]);
+    final impostor = await Impostor.of(pc.identity, pc.endpoint);
+    addTearDown(impostor.dispose);
+    NearbyDevice advert(String name, int port) => NearbyDevice(
+      instanceName: name,
+      addresses: const ['127.0.0.1'],
+      port: port,
+    );
+    mac.node.updateNearby([
+      advert('cpclip-real', pc.node.port),
+      advert('cpclip-evil', impostor.endpoint.port),
+    ]);
+    await settle();
+    expect(mac.node.peers.single.device.endpoints, [pc.endpoint]);
+
+    // It takes over the address of the PC, and the PC is gone.
+    await pc.stop();
+    mac.node.peers.single.foundAt(impostor.endpoint);
+    mac.clipboard.copy('only for the PC');
+    await until(() => mac.statusOf(pc) == .offline, 'the Mac has noticed');
+    await settle();
+    expect(impostor.requests, isEmpty);
+  });
+
+  test('a device learns that its own firewall blocks others', () async {
+    await mac.start();
+    mac.remember([pc.asPaired(at: const [])]);
+    await mac.stop();
+    await mac.start();
+
+    // The PC tells a port that nothing listens on. That looks like a
+    // firewall: the PC can reach the Mac, but the Mac can't reach the PC.
+    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final blocked = _BlockedNode(pc, closed.port);
+    await closed.close();
+    pc.remember([mac.asPaired()]);
+    await blocked.start(port: 0, address: InternetAddress.loopbackIPv4);
+    addTearDown(blocked.stop);
+
+    await until(() => blocked.peers.single.blockedHere, 'the PC has noticed');
+    expect(blocked.peers.single.status, PeerStatus.connected);
+    expect(mac.statusOf(pc), PeerStatus.blockedThere);
+
+    // The PC can still send.
+    pc.clipboard.copy('this way works');
+    await until(() => mac.clipboard.text == 'this way works', 'the Mac has it');
+  });
+
+  test(
+    'a Mac that may not use the local network blames nobody else',
+    () async {
+      await startPaired([mac, pc]);
+      await until(
+        () => mac.statusOf(pc) == .connected,
+        'the two know each other',
+      );
+      // macOS says "no route to host" at once, like for this address.
+      final reachable = await mac.node.peers.single.helloFrom(
+        InternetAddress('0.0.0.1'),
+        const Hello(name: 'Test PC', port: 47873, clock: ClipClock(1)),
+      );
+      expect(reachable, isNull);
+      expect(mac.statusOf(pc), PeerStatus.offline);
+    },
+    testOn: 'mac-os',
+  );
+
+  group('strangers', () {
+    setUp(() async {
+      await startPaired([mac, pc]);
+    });
+
+    Future<(int, String)> post(
+      String path,
+      Object? body, {
+      SecurityContext? context,
+    }) async {
+      final client = HttpClient(context: context ?? anonymousSecurityContext())
+        ..badCertificateCallback = (_, _, _) => true;
+      try {
+        final request = await client.postUrl(
+          Uri.parse('https://127.0.0.1:${mac.node.port}$path'),
+        );
+        request.write(body is String ? body : jsonEncode(body));
+        final response = await request.close();
+        return (
+          response.statusCode,
+          await response.transform(utf8.decoder).join(),
+        );
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    final clip = {
+      'id': '0' * 32,
+      'origin': 'a' * 64,
+      'clock': {'wall': 1, 'counter': 0},
+      'ageMs': 0,
+      'items': [
+        {'type': 'text/plain', 'inline': 'let me in'},
+      ],
+    };
+
+    test('without a certificate are refused', () async {
+      for (final path in ['/v1/clips', '/v1/hello']) {
+        expect(await post(path, clip), (403, '{"error":"not_paired"}'));
+      }
+      expect(mac.clipboard.text, isNull);
+    });
+
+    test('with an unknown certificate do not get through TLS', () async {
+      final stranger = DeviceIdentity.generate(name: 'Stranger');
+      await expectLater(
+        post('/v1/clips', clip, context: clientSecurityContext(stranger)),
+        throwsA(isA<IOException>()),
+      );
+      expect(mac.clipboard.text, isNull);
+    });
+
+    test('with the certificate of a paired device behind their own '
+        'do not get through TLS either', () async {
+      final stranger = DeviceIdentity.generate(name: 'Stranger');
+      await expectLater(
+        post(
+          '/v1/clips',
+          {...clip, 'origin': pc.identity.deviceId},
+          context: Impostor.contextFor(stranger, pretendingToBe: pc.identity),
+        ),
+        throwsA(isA<IOException>()),
+      );
+      expect(mac.clipboard.text, isNull);
+    });
+
+    test('can not finish a request that they began before they were '
+        'removed', () async {
+      final client = HttpClient(context: clientSecurityContext(pc.identity))
+        ..badCertificateCallback = (_, _, _) => true;
+      addTearDown(() => client.close(force: true));
+      final body = jsonEncode({...clip, 'origin': pc.identity.deviceId});
+      final request = await client.postUrl(
+        Uri.parse('https://127.0.0.1:${mac.node.port}/v1/clips'),
+      );
+      request
+        ..contentLength = body.length
+        ..write(body.substring(0, 20));
+      await request.flush();
+      await settle();
+      mac.node.forget(pc.identity.deviceId);
+      request.write(body.substring(20));
+      final response = await request.close();
+      expect(response.statusCode, 403);
+      expect(await utf8.decodeStream(response), '{"error":"not_paired"}');
+      expect(mac.clipboard.text, isNull);
+    });
+
+    test('can not pair while pairing is closed, or learn the name', () async {
+      for (final path in ['start', 'reveal', 'answer']) {
+        final (status, body) = await post('/v1/pair/$path', {
+          'certificate': '',
+          'name': 'x',
+          'port': 1,
+          'commitment': 'a' * 64,
+          'session': 'a' * 32,
+          'nonce': 'a' * 64,
+          'answer': 'same',
+        });
+        expect((path, status, body), (path, 403, '{"error":"pairing_closed"}'));
+      }
+      final client = DeviceClient(
+        context: anonymousSecurityContext(),
+        endpoints: () => [mac.endpoint],
+        accept: (_) => true,
+      );
+      addTearDown(client.close);
+      final info = DeviceInfo.fromJson(await client.get('/v1/info'));
+      expect(info.deviceId, mac.identity.deviceId);
+      expect(info.pairing, isFalse);
+      expect(info.name, isNull);
+    });
+
+    test('a paired device that sends nonsense gets an error', () async {
+      final context = clientSecurityContext(pc.identity);
+      final own = {...clip, 'origin': pc.identity.deviceId};
+      for (final (what, body) in <(String, Object?)>[
+        ('no JSON', 'hello'),
+        ('no object', [1, 2]),
+        ('nothing in it', <String, Object?>{}),
+        ('a clip from someone else', clip),
+        ('a bad ID', {...own, 'id': '../../etc/passwd'}),
+        (
+          'a bad clock',
+          {
+            ...own,
+            'clock': {'wall': -1, 'counter': 0},
+          },
+        ),
+        ('a negative age', {...own, 'ageMs': -5}),
+        ('items that are no list', {...own, 'items': 'text'}),
+      ]) {
+        final (status, _) = await post('/v1/clips', body, context: context);
+        expect((what, status), (what, 400));
+      }
+      expect(mac.clipboard.text, isNull);
+
+      // And what a newer version might send is fine.
+      final (status, body) = await post('/v1/clips', {
+        ...own,
+        'future': true,
+        'items': [
+          {'type': 'image/png', 'size': 5, 'sha256': 'x'},
+        ],
+      }, context: context);
+      expect((status, body), (200, '{"result":"unsupported"}'));
+    });
+
+    test('a request that is too big is refused', () async {
+      final tooBig = 'x' * (6 * mac.rules.maxCharacters + 2000);
+      int? status;
+      try {
+        (status, _) = await post(
+          '/v1/clips',
+          tooBig,
+          context: clientSecurityContext(pc.identity),
+        );
+      } on IOException {
+        // The server may hang up before it has read all of it.
+      }
+      expect(status, anyOf(isNull, 413));
+      expect(mac.clipboard.text, isNull);
+    });
+  });
+
+  test('the log never contains what was copied', () async {
+    await startPaired([mac, pc]);
+    mac.clipboard.copy('hunter2');
+    await until(() => pc.received.isNotEmpty, 'the PC has the text');
+    await pc.stop();
+    mac.clipboard.copy('hunter2 again');
+    await settle();
+    expect('${mac.log}${pc.log}', isNot(contains('hunter2')));
+  });
+}
+
+class _BlockedNode extends ClipNode {
+  _BlockedNode(TestDevice device, this._announcedPort)
+    : super(
+        identity: device.identity,
+        store: device.store,
+        clipboard: device.clipboard,
+      );
+
+  final int _announcedPort;
+
+  @override
+  int get port => _announcedPort;
+}

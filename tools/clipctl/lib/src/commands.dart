@@ -4,84 +4,136 @@ import 'dart:io';
 import 'package:args/command_runner.dart';
 import 'package:clip_core/clip_core.dart';
 
-import 'net.dart';
-import 'store.dart';
+import 'console.dart';
 
-/// Builds the `clipctl` command runner. [out] receives all output.
-CommandRunner<void> buildRunner(StringSink out) {
+/// Thrown for problems the user can fix; printed without a stack trace.
+class ClipctlException implements Exception {
+  ClipctlException(this.message);
+
+  final String message;
+}
+
+/// Runs clipctl with [arguments]; returns the process exit code.
+///
+/// [out] gets all output, and [typed] is what the person types, line by line.
+/// By default that's the terminal.
+Future<int> runClipctl(
+  List<String> arguments, {
+  StringSink? out,
+  Stream<String>? typed,
+}) async {
+  final console = Console(out: out ?? stdout, typed: typed);
   final runner =
       CommandRunner<void>(
           'clipctl',
-          'Command-line device for ${AppIds.displayName}.\n\n'
-              'Phase 0 check between two machines (A and B):\n'
-              '  1. On each: clipctl init\n'
-              '  2. Copy each certificate.pem to the other machine.\n'
-              '  3. On each: clipctl trust <the other machine\'s certificate.pem>\n'
-              '  4. On B:    clipctl serve\n'
-              '  5. On A:    clipctl send --to <B\'s IP address> "hello"',
+          'A device for ${AppIds.displayName} without a screen, to test the '
+              'real app with.\n\n'
+              'Its clipboard exists only inside clipctl. It never touches the '
+              'real one.',
         )
         ..argParser.addOption(
           'home',
           help:
-              'Folder for the identity and trusted devices. Default: ~/.clipctl',
+              'Folder for the identity and paired devices. Default: ~/.clipctl',
         );
   for (final command in [
-    _InitCommand(out),
-    _IdCommand(out),
-    _TrustCommand(out),
-    _ServeCommand(out),
-    _SendCommand(out),
-    _PeekCommand(out),
+    _InitCommand(console),
+    _IdCommand(console),
+    _PairCommand(console),
+    _RunCommand(console),
+    _SendCommand(console),
+    _PeekCommand(console),
   ]) {
     runner.addCommand(command);
   }
-  return runner;
-}
-
-/// Runs clipctl with [arguments]; returns the process exit code.
-Future<int> runClipctl(List<String> arguments, {StringSink? out}) async {
-  final sink = out ?? stdout;
   try {
-    await buildRunner(sink).run(arguments);
+    await runner.run(arguments);
     return 0;
   } on UsageException catch (e) {
-    sink.writeln(e);
+    console.say('$e');
     return 64;
   } on ClipctlException catch (e) {
-    sink.writeln('Error: ${e.message}');
-    return 1;
-  } on SocketException catch (e) {
-    sink.writeln('Network error: ${e.message} (${e.osError?.message ?? ''})');
-    return 1;
-  } on TlsException catch (e) {
-    sink.writeln('Secure connection failed: ${e.message}');
+    console.say('Error: ${e.message}');
     return 1;
   }
 }
 
 abstract class _Command extends Command<void> {
-  _Command(this.out);
+  _Command(this.console);
 
-  final StringSink out;
+  final Console console;
 
   DeviceStore get store {
-    final home = globalResults?['home'] as String?;
-    return home == null
-        ? DeviceStore.defaultLocation()
-        : DeviceStore(Directory(home));
+    final home =
+        globalResults!['home'] as String? ??
+        [
+          Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'] ??
+              Directory.current.path,
+          '.clipctl',
+        ].join(Platform.pathSeparator);
+    return DeviceStore(Directory(home));
   }
 
-  String get onlyArgument {
-    final rest = argResults!.rest;
-    if (rest.length != 1) usageException('Expected exactly one argument.');
-    return rest.single;
+  DeviceIdentity get identity =>
+      store.loadIdentity() ??
+      (throw ClipctlException(
+        'This device has no identity yet. Run "clipctl init" first.',
+      ));
+
+  Endpoint parseAddress(String value) {
+    try {
+      return Endpoint.parse(value);
+    } on FormatException catch (e) {
+      usageException('${e.message}: "$value"');
+    }
+  }
+}
+
+/// A command for which this device goes online.
+abstract class _OnlineCommand extends _Command {
+  _OnlineCommand(super.console);
+
+  void addPortOption() => argParser.addOption(
+    'port',
+    defaultsTo: '${AppIds.defaultPort}',
+    help: 'TCP port to listen on. If it is taken, any free one is used.',
+  );
+
+  int get port =>
+      int.tryParse(argResults!['port'] as String) ??
+      usageException('--port must be a number.');
+
+  /// Starts this device, lets [body] use it, and stops it again.
+  Future<void> online(
+    int port,
+    Future<void> Function(ClipNode node, MemoryClipboard clipboard) body,
+  ) async {
+    final clipboard = MemoryClipboard();
+    final node = ClipNode(
+      identity: identity,
+      store: store,
+      clipboard: clipboard,
+    );
+    await node.start(port: port);
+    try {
+      await body(node, clipboard);
+    } finally {
+      await node.stop();
+    }
+  }
+
+  Future<void> sayAddresses(ClipNode node) async {
+    final addresses = await localAddresses();
+    for (final address in addresses.isEmpty ? {'127.0.0.1'} : addresses) {
+      console.say('  $address:${node.port}');
+    }
   }
 }
 
 class _InitCommand extends _Command {
-  _InitCommand(super.out) {
+  _InitCommand(super.console) {
     argParser
-      ..addOption('name', help: 'Device name shown to paired devices.')
+      ..addOption('name', help: 'Device name shown to other devices.')
       ..addFlag(
         'force',
         negatable: false,
@@ -93,204 +145,286 @@ class _InitCommand extends _Command {
   String get name => 'init';
 
   @override
-  String get description =>
-      "Create this machine's device identity (key + certificate).";
+  String get description => 'Create an identity (key and certificate).';
 
   @override
   void run() {
     final store = this.store;
-    if (store.hasIdentity && !(argResults!['force'] as bool)) {
+    if (store.loadIdentity() != null && !(argResults!['force'] as bool)) {
       throw ClipctlException(
-        'An identity already exists in ${store.directory.path}. '
-        'Use --force to replace it (paired devices will have to trust you again).',
+        'There is an identity in ${store.directory.path} already. Use --force '
+        'to replace it. Then you have to pair again.',
       );
     }
-    final identity = store.createIdentity(
-      argResults!['name'] as String? ?? Platform.localHostname,
+    final identity = DeviceIdentity.generate(
+      name: argResults!['name'] as String? ?? Platform.localHostname,
     );
-    out
-      ..writeln('Created device "${identity.name}" (${identity.shortId}).')
-      ..writeln('Device ID:   ${identity.deviceId}')
-      ..writeln('Certificate: ${store.certificateFile.path}')
-      ..writeln(
-        'Copy that certificate to your other machine and run "clipctl trust" there.',
-      );
+    store
+      ..saveIdentity(identity)
+      ..saveDevices(const []);
+    console.say('Created "${identity.name}", device ID ${identity.deviceId}.');
   }
 }
 
 class _IdCommand extends _Command {
-  _IdCommand(super.out);
+  _IdCommand(super.console);
 
   @override
   String get name => 'id';
 
   @override
-  String get description => 'Show this device and the devices it trusts.';
+  String get description =>
+      'Show this device and the devices it is paired with.';
 
   @override
   void run() {
-    final store = this.store;
-    final identity = store.loadIdentity();
-    out
-      ..writeln('Device:      ${identity.name} (${identity.shortId})')
-      ..writeln('Device ID:   ${identity.deviceId}')
-      ..writeln('Certificate: ${store.certificateFile.path}');
-    final trusted = store.trustedCertificates();
-    out.writeln('Trusted devices: ${trusted.isEmpty ? 'none' : ''}');
-    for (final id in trusted.keys) {
-      out.writeln('  - ${id.substring(0, 8)}  $id');
+    console.say('This device: "${identity.name}", ${identity.deviceId}');
+    final devices = store.loadDevices();
+    if (devices.isEmpty) console.say('Not paired with any device.');
+    for (final device in devices) {
+      console.say('Paired with: "${device.name}", ${device.id}');
+      console.say('  last seen at ${device.endpoints.join(', ')}');
     }
   }
 }
 
-class _TrustCommand extends _Command {
-  _TrustCommand(super.out);
-
-  @override
-  String get name => 'trust';
-
-  @override
-  String get description =>
-      "Trust (pair with) another device using its certificate.pem.";
-
-  @override
-  String get invocation => 'clipctl trust <certificate.pem>';
-
-  @override
-  void run() {
-    final file = File(onlyArgument);
-    if (!file.existsSync()) {
-      throw ClipctlException('File not found: ${file.path}');
-    }
-    final id = store.trust(file.readAsStringSync());
-    out.writeln('Now trusting device ${id.substring(0, 8)} ($id).');
-  }
-}
-
-class _ServeCommand extends _Command {
-  _ServeCommand(super.out) {
-    argParser.addOption(
-      'port',
-      defaultsTo: '${AppIds.defaultPort}',
-      help: 'TCP port to listen on.',
-    );
+class _PairCommand extends _OnlineCommand {
+  _PairCommand(super.console) {
+    addPortOption();
   }
 
   @override
-  String get name => 'serve';
+  String get name => 'pair';
 
   @override
   String get description =>
-      'Receive clips from trusted devices and print them (Ctrl+C to stop).';
+      'Pair with the device at an address, or wait until one asks to pair.';
+
+  @override
+  String get invocation => 'clipctl pair [HOST[:PORT]]';
 
   @override
   Future<void> run() async {
-    final store = this.store;
-    final identity = store.loadIdentity();
-    final trusted = store.trustedCertificates();
-    if (trusted.isEmpty) {
-      throw ClipctlException(
-        'No trusted devices yet. Run "clipctl trust <certificate.pem>" first.',
-      );
-    }
-    final port =
-        int.tryParse(argResults!['port'] as String) ??
-        (throw ClipctlException('--port must be a number.'));
-    final server = await ClipServer.start(
-      identity: identity,
-      trusted: trusted,
-      port: port,
-    );
-    out.writeln(
-      'Device "${identity.name}" (${identity.shortId}) listening on port ${server.port}.',
-    );
-    for (final address in await _localAddresses()) {
-      out.writeln(
-        '  Send from another machine with: clipctl send --to $address:${server.port} "hello"',
-      );
-    }
-    out.writeln('Trusting ${trusted.length} device(s). Press Ctrl+C to stop.');
-    final subscription = server.clips.listen((clip) {
-      out.writeln(
-        '[${clip.receivedAt.toIso8601String().substring(11, 19)}] '
-        'from ${clip.fromDeviceId.substring(0, 8)}: ${clip.text}',
-      );
+    final address = switch (argResults!.rest) {
+      [] => null,
+      [final address] => parseAddress(address),
+      _ => usageException('One address is enough.'),
+    };
+    await online(port, (node, _) async {
+      final pairing = node.pairing..open();
+      final done = _follow(pairing);
+      if (address != null) {
+        unawaited(pairing.connect([address]));
+      } else {
+        console.say(
+          'Waiting 2 minutes. Open "Pair a device" on the other device, and '
+          'enter one of these addresses there:',
+        );
+        await sayAddresses(node);
+      }
+      final device = await done;
+      console.say('Paired with "${device.name}".');
+
+      // The other device still has to hear that we are done.
+      await node.events
+          .firstWhere((_) => node.peers.any((p) => p.status == .connected))
+          .timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => const PeersChanged(),
+          );
     });
-    await ProcessSignal.sigint.watch().first;
-    await subscription.cancel();
-    await server.close();
-    out.writeln('Stopped.');
   }
 
-  Future<List<String>> _localAddresses() async {
-    final interfaces = await NetworkInterface.list(
-      type: InternetAddressType.IPv4,
-    );
-    return [
-      for (final interface in interfaces)
-        for (final address in interface.addresses)
-          if (!address.isLoopback) address.address,
-    ];
+  Future<PairedDevice> _follow(Pairing pairing) async {
+    await for (final state in pairing.changes) {
+      switch (state) {
+        case PairingOpen(problem: final problem?) ||
+            PairingFailed(:final problem):
+          throw ClipctlException(_explain(problem));
+        case PairingCompare(
+          confirmedHere: false,
+          :final deviceName,
+          :final code,
+        ):
+          unawaited(_compare(pairing, deviceName, code));
+        case PairingCompare():
+          console.say('Now confirm it on "${state.deviceName}" too.');
+        case PairingDone(:final device):
+          return device;
+        case PairingOpen() || PairingClosed():
+          break;
+      }
+    }
+    throw ClipctlException('Pairing was closed.');
   }
+
+  Future<void> _compare(Pairing pairing, String deviceName, String code) async {
+    final same = await console.askYesNo(
+      'Does "$deviceName" show the code '
+      '${code.substring(0, 3)} ${code.substring(3)}?',
+    );
+    pairing.answer(same: same);
+  }
+
+  static String _explain(PairingProblem problem) => switch (problem) {
+    .cancelledHere => 'Not paired: the codes must be the same.',
+    .cancelledThere => 'The other device said no.',
+    .timedOut => 'Nobody answered in time.',
+    .tooManyRequests => 'Too many devices asked to pair.',
+    .unreachable =>
+      'No answer. Check the address, that the app is open there, and that '
+          'its firewall allows it.',
+    .notOpenThere => 'Open "Pair a device" on the other device first.',
+    .busyThere => 'The other device is already pairing with another one.',
+    .thisDevice => 'That is the address of this device.',
+    .incompatible => 'The other device answered something unexpected.',
+  };
 }
 
-class _SendCommand extends _Command {
-  _SendCommand(super.out) {
-    argParser.addOption(
-      'to',
-      help: 'HOST or HOST:PORT of the receiving device.',
-      mandatory: true,
+class _RunCommand extends _OnlineCommand {
+  _RunCommand(super.console) {
+    addPortOption();
+    argParser.addFlag(
+      'show-text',
+      negatable: false,
+      help: 'Print received texts. Without it, only their length.',
     );
   }
+
+  @override
+  String get name => 'run';
+
+  @override
+  String get description =>
+      'Be a device: every line you type is a copy made on it.';
+
+  @override
+  Future<void> run() => online(port, (node, clipboard) async {
+    console.say('"${node.identity.name}" listens at');
+    await sayAddresses(node);
+    final statuses = <String, PeerStatus>{};
+    final events = node.events.listen((event) {
+      if (event is PeersChanged) {
+        for (final peer in node.peers) {
+          if (statuses[peer.device.id] == peer.status) continue;
+          statuses[peer.device.id] = peer.status;
+          console.say('"${peer.device.name}" is ${peer.status.name}.');
+        }
+      }
+      if (_describe(event) case final line?) console.say(line);
+    });
+    final stop = ProcessSignal.sigint.watch().first;
+    while (true) {
+      final line = await Future.any([console.nextLine(), stop]);
+      if (line is! String) break;
+      clipboard.copy(line);
+    }
+    await events.cancel();
+  });
+
+  String? _describe(NodeEvent event) => switch (event) {
+    ClipReceived(:final device, :final clip, result: .applied) =>
+      'From "${device.name}": '
+          '${argResults!['show-text'] as bool ? clip.text : '${clip.text.length} characters'}',
+    ClipReceived(:final device, :final result) =>
+      'From "${device.name}", not used: ${result.name}',
+    ClipSent(:final device, :final result) =>
+      'To "${device.name}": ${result.name}',
+    ClipNotSent(:final device) => 'Not sent to "${device.name}".',
+    CopyKept(:final reason) => 'Not sent: ${reason.name}',
+    CopyShared() || PeersChanged() || PairingChanged() => null,
+  };
+}
+
+class _SendCommand extends _OnlineCommand {
+  _SendCommand(super.console);
 
   @override
   String get name => 'send';
 
   @override
-  String get description => 'Send text to a trusted device.';
+  String get description => 'Send one text to all paired devices.';
 
   @override
-  String get invocation => 'clipctl send --to HOST[:PORT] "text"';
+  String get invocation => 'clipctl send "text"';
 
   @override
   Future<void> run() async {
-    final store = this.store;
-    final (host, port) = parseHostPort(argResults!['to'] as String);
     final text = argResults!.rest.join(' ');
     if (text.isEmpty) usageException('Nothing to send.');
-    final serverId = await sendText(
-      identity: store.loadIdentity(),
-      trusted: store.trustedCertificates(),
-      host: host,
-      port: port,
-      text: text,
-    );
-    out.writeln(
-      'Sent to ${serverId.substring(0, 8)} at $host:$port over TLS 1.3 (both devices verified).',
-    );
+    await online(0, (node, clipboard) async {
+      final waiting = {
+        for (final peer in node.peers) peer.device.id: peer.device.name,
+      };
+      if (waiting.isEmpty) {
+        throw ClipctlException('Not paired with any device yet.');
+      }
+      final allAnswered = Completer<void>();
+      final events = node.events.listen((event) {
+        if (event case ClipSent(:final device, :final result)) {
+          waiting.remove(device.id);
+          console.say('"${device.name}": ${result.name}');
+          if (waiting.isEmpty) allAnswered.complete();
+        }
+      });
+      clipboard.copy(text);
+      await allAnswered.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {},
+      );
+      await events.cancel();
+      if (waiting.isNotEmpty) {
+        throw ClipctlException(
+          'No answer from ${waiting.values.map((name) => '"$name"').join(', ')}.',
+        );
+      }
+    });
   }
 }
 
 class _PeekCommand extends _Command {
-  _PeekCommand(super.out);
+  _PeekCommand(super.console);
 
   @override
   String get name => 'peek';
 
   @override
-  String get description =>
-      'Show the device ID of whatever answers at HOST[:PORT], without sending anything.';
+  String get description => 'Show which device answers at an address.';
 
   @override
   String get invocation => 'clipctl peek HOST[:PORT]';
 
   @override
   Future<void> run() async {
-    final (host, port) = parseHostPort(onlyArgument);
-    final id = await findDevice(host, port);
-    final trusted = store.trustedCertificates().containsKey(id);
-    out.writeln(
-      '$host:$port is device ${id.substring(0, 8)} ($id): ${trusted ? 'trusted' : 'NOT trusted'}.',
+    final address = switch (argResults!.rest) {
+      [final address] => parseAddress(address),
+      _ => usageException('Expected one address.'),
+    };
+    final client = DeviceClient(
+      context: anonymousSecurityContext(),
+      endpoints: () => [address],
+      accept: (_) => true,
     );
+    final DeviceInfo info;
+    try {
+      info = DeviceInfo.fromJson(await client.get('/v1/info'));
+    } on Exception {
+      throw ClipctlException(
+        'No device answers at $address. Check that the app is open there, and '
+        'that its firewall allows it.',
+      );
+    } finally {
+      client.close();
+    }
+    final paired = store.loadDevices().where((d) => d.id == info.deviceId);
+    console
+      ..say('Device ID: ${info.deviceId}')
+      ..say('Protocol:  ${info.protocol}')
+      ..say('Pairing:   ${info.pairing ? 'open, as "${info.name}"' : 'closed'}')
+      ..say(
+        paired.isEmpty
+            ? 'Not paired here.'
+            : 'Paired as "${paired.first.name}".',
+      );
   }
 }

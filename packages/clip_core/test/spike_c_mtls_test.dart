@@ -90,8 +90,11 @@ void main() {
     }
   }
 
-  HttpClient clientFor(DeviceIdentity me, {String? expectServer}) =>
-      pinnedHttpClient(me, serverDeviceId: expectServer ?? server.deviceId);
+  /// Shows [me]'s certificate, and accepts only the server it expects.
+  HttpClient clientFor(DeviceIdentity me) =>
+      HttpClient(context: clientSecurityContext(me))
+        ..badCertificateCallback = (certificate, host, port) =>
+            deviceIdFromCertificateDer(certificate.der) == server.deviceId;
 
   test('a paired client is accepted and identified by its key', () async {
     final http = await startServer(
@@ -202,22 +205,4 @@ void main() {
       }
     });
   }
-
-  test('peekServerDeviceId passes on the error when nobody answers', () async {
-    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final port = closed.port;
-    await closed.close();
-
-    await expectLater(
-      peekServerDeviceId('127.0.0.1', port),
-      throwsA(isA<SocketException>()),
-    );
-  });
-
-  test('peekServerDeviceId reads the key without sending data', () async {
-    final http = await startServer(serverSecurityContext(server), {});
-    addTearDown(() => http.close(force: true));
-
-    expect(await peekServerDeviceId('127.0.0.1', http.port), server.deviceId);
-  });
 }
