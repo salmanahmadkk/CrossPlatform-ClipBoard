@@ -1,6 +1,8 @@
-# Security design (v0, Phase 0)
+# Security design (v1)
 
-> Status: **draft** threat model and design. Update it whenever the protocol or storage changes.
+> Status: threat model and design, as built for text between Mac and Windows (Phase 1). Nobody
+> outside the project has reviewed it yet. Update it whenever the protocol, the storage or how we
+> read the clipboard changes.
 
 ## 1. What we protect
 
@@ -17,8 +19,8 @@
 |---|---|---|
 | **Passive** listener on the same Wi-Fi (café, office, hotel) | See traffic, mDNS adverts | TLS 1.3 everywhere; adverts carry no name or stable ID |
 | **Active** attacker on the same network | Intercept or redirect connections, pretend to be a device, probe ports | Mutual TLS with pinned keys: strangers fail the TLS handshake (Spike C), and clients only talk to the key they expect |
-| A **malicious app** on the same computer or phone | Read the clipboard itself, read our files | OS sandboxing; keys in Keychain / Credential Manager / Keystore (Phase 1); we don't add new exposure |
-| A **lost or stolen** paired device | Keeps receiving clips | Remove it from any device; removal spreads to the whole group (Phase 3) |
+| A **malicious app** on the same computer or phone | Read the clipboard itself, read our files | OS sandboxing; keys in Keychain / Credential Manager / Keystore (not yet, see [section 5](#5-key-storage)); we don't add new exposure |
+| A **lost or stolen** paired device | Keeps receiving clips | Remove it on **each** of your other devices for now; removal spreads to the whole group later (Phase 3) |
 | A **compromised** paired device | Sends junk or huge clips, adds devices | Size and rate limits, file-name cleaning, never auto-open files; it's trusted by design, so detection is limited |
 
 Out of scope: an attacker with full control of an unlocked device, and attacks on the OS clipboard itself.
@@ -33,33 +35,71 @@ Out of scope: an attacker with full control of an unlocked device, and attacks o
   device it meant to reach (pinning).
 - **Spike C result (macOS and Windows):** an unknown self-signed client certificate is rejected during the TLS
   handshake, before any HTTP request is read. A client with no certificate gets through TLS but
-  receives `403` from the app layer, which also has to allow pairing requests.
+  receives `403` from the app layer, except for `GET /v1/info` and, while the user has pairing open,
+  the pairing requests.
+- **Which certificate counts:** only the one whose key the other side has used in the handshake.
+  Certificates are public, and anyone can send the one of a paired device after their own. Dart asks us
+  about the *last* certificate in the list, so our first version took a stranger for a paired device and
+  sent it every copy (found in a review on 1 Jan 2027, before any release). Now the client checks
+  `SecureSocket.peerCertificate` before it sends anything. `connect_test.dart`, `pairing_test.dart` and
+  `clip_node_test.dart` in `packages/clip_core/test` repeat the attack.
+- **Removing a device** takes effect at once: every request is checked against the list of paired
+  devices, before and after its content is read, and nothing is sent to it any more. The TLS layer can't
+  forget its certificate before the app restarts, so until then it gets through the handshake, but only
+  to a `403`.
+- A paired device can only send clips that were copied **on it**. It can't pose as another one.
 
-## 4. Pairing (Phase 1 design)
+## 4. Pairing
 
-**A. QR code** (phone ↔ device with a screen): the QR holds the addresses, port, the showing
-device's device ID and a one-time 128-bit secret valid for 2 minutes. The scanning device pins the
-device ID from the QR, then proves it knows the secret with
+### 6-digit code (computer ↔ computer, built)
+
+Both devices show a 6-digit code, and the user confirms on both that it is the same. This is the idea
+behind Bluetooth's "numeric comparison". [`PROTOCOL.md`](PROTOCOL.md#pairing) has the messages.
+
+1. The initiator connects over TLS and learns the responder's key. It sends its own certificate and a
+   **commitment**: a hash of its random number `nonceI`.
+2. The responder answers with its own random number `nonceR`.
+3. Only now does the initiator reveal `nonceI`, and the responder checks it against the commitment.
+4. Both work out the code from **both device IDs and both random numbers**.
+
+**Why it is safe:** someone in the middle has to use their own key towards each device, so the two
+devices work out their codes from different IDs. To make the codes match anyway, the attacker would have
+to choose a random number that leads to a certain code. But whoever speaks first is bound by the
+commitment, and whoever speaks second hasn't seen the other number yet. So every try is a blind guess:
+**1 in 1,000,000**.
+
+- The attacker can look at the responder's answer before showing a code there, and start again if it
+  doesn't fit. That's why pairing closes after **10 requests**: at most 1 in 100,000 each time the user
+  opens pairing.
+- Only the user opens pairing. It closes by itself after 2 minutes.
+- While a code is on the screen, no other device can replace it. Otherwise the user could say "same" to
+  the wrong one.
+- **Nothing is saved before both users have said "same".** Until then, the device name isn't proven
+  either, and the code is what counts. If the codes differ, the user says so, and pairing ends on both.
+- The initiator doesn't prove in this exchange that it has the private key for its certificate. That
+  gives nothing away: without the key, it can't open a TLS connection afterwards.
+
+### QR code (phone ↔ device with a screen, Phase 3 design)
+
+The QR holds the addresses, port, the showing device's device ID and a one-time 128-bit secret valid for
+2 minutes. The scanning device pins the device ID from the QR, then proves it knows the secret with
 `HMAC-SHA256(secret, "cpclipboard-pair-v1" ‖ idA ‖ idB)`. Nobody can get in the middle without
 seeing the screen.
 
-**B. 6-digit code** (desktop ↔ desktop): after a TLS connection with both certificates exchanged,
-the initiator sends `commit = SHA-256(nonceA)`, the responder sends `nonceB`, the initiator reveals
-`nonceA`. Both show `code = first 20 bits of SHA-256(idA ‖ idB ‖ nonceA ‖ nonceB)` as 6 digits, and
-the user confirms they match on both screens. The commit-reveal stops an attacker from trying keys
-until the codes match, which limits it to a one-in-a-million guess per attempt. This is the idea
-behind Bluetooth's "numeric comparison".
-
-Rules: pairing mode is opened by the user, closes after 2 minutes, allows few attempts, and both
-devices must confirm.
-
 ## 5. Key storage
 
-| Phase | Where |
+| Where | What |
 |---|---|
-| 0 (`clipctl`, developer tool) | `~/.clipctl/identity.json`, file mode `600` on macOS/Linux. **Not** for real use |
-| 0 (app) | Fresh identity per launch, kept in memory |
-| 1+ (app) | macOS/iOS Keychain, Windows Credential Manager (DPAPI), Android Keystore, via `flutter_secure_storage`. iOS extensions share a Keychain access group |
+| **App on Mac, test versions** | `~/Library/Application Support/io.crossp.clipboard/`, a folder that only the user's own account can open (mode `700`) |
+| **App on Windows, test versions** | `%LOCALAPPDATA%\CrossPlatform ClipBoard\`, which Windows keeps private to the user |
+| `clipctl` (developer tool) | `~/.clipctl/`, mode `700` |
+| Phone test app | No identity. It doesn't share anything yet |
+| **Before the first public release** | macOS/iOS Keychain, Windows Credential Manager (DPAPI), Android Keystore. iOS extensions share a Keychain access group |
+
+`identity.json` holds the private key, `devices.json` the paired devices. Until the key moves to the system's
+key store, **any program that runs as the same user can read it** and then pose as this device. It waits
+for the installers, because test versions aren't signed with a fixed identity: macOS would ask for the
+login password again for every new build.
 
 ## 6. Sensitive clipboard content
 
@@ -72,34 +112,60 @@ flagged `concealed`, its text is never read, and the sync engine never sends it.
 | Windows | `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, `CanIncludeInClipboardHistory` = 0, `CanUploadToCloudClipboard` = 0 |
 | Android 13+ | `ClipDescription.EXTRA_IS_SENSITIVE` (Phase 3) |
 
+**On a Mac, a copy isn't there all at once.** Chrome, for example, clears the clipboard, adds the text, and
+marks a password as the very last step. macOS only reports the first step. So the plugin reads a copy only
+when nothing was added to it for 50 ms. Without this, it sometimes read a password before it was marked, and
+missed a copy completely when it looked right after the clipboard was cleared. Tests repeat this with the real
+clipboard (`plugin_integration_test.dart`). On Windows, apps normally keep the clipboard locked until their copy
+is complete.
+
+When a password manager clears the clipboard after a while, that isn't sent either. The other devices
+keep what they had.
+
 Spikes A and B tested this on the real clipboards of macOS and Windows, with one marker each:
 `org.nspasteboard.ConcealedType` and `ExcludeClipboardContentFromMonitorProcessing`. The other markers
 still need tests.
 
 ## 7. Input limits
 
-- Phase 0: request bodies over 1 MB are refused (`413`).
-- Later: per-device rate limits, a maximum clip size, a maximum number of parallel transfers, and
-  fuzz tests for every parser (Phase 6).
+- Requests may have up to 16 KiB, clips about 6 MB (1,000,000 characters, even if all of them are escaped),
+  and answers 64 KiB. Anything longer is refused while it arrives (`413`).
+- Whether a caller may send something is checked **before** the body is read.
+- Every field is checked for its type, length and range. A certificate must hold exactly one P-256 key and
+  be readable by the TLS library.
+- Device names are shown on one line, without invisible characters, and at most 40 characters long.
+- Waiting for another device always has a time limit.
+- Later: per-device rate limits, a maximum number of parallel transfers, and fuzz tests for every parser
+  (Phase 6).
 - Incoming file names (Phase 5) are cleaned: no `..`, no absolute paths, no reserved Windows names
   (`CON`, `NUL`, …) or control characters. Size and SHA-256 are checked, and files are never
   opened automatically.
 
 ## 8. Privacy
 
-- mDNS adverts: random per-launch instance name and the protocol version only.
-- Device names are shown only to paired devices.
+- mDNS adverts: the protocol version and a random name only. The name is new on every launch, after waking up
+  and in every new network.
+- Anyone in the network who connects to the app can still recognise a device by its **device ID**, which is
+  the same everywhere. It says nothing about the person or the device. Someone who only listens can't see it:
+  TLS 1.3 encrypts the certificates.
+- A device tells its name only to paired devices, and **to everyone in the network while the user has pairing
+  open** (at most 2 minutes). Otherwise the user couldn't pick it from a list.
 - No analytics or telemetry. Clipboard history stays on the device.
-- Logs must never contain clipboard contents or keys. Today's diagnostics screen shows clipboard
-  text **on screen only**, as a development aid.
+- Logs must never contain clipboard contents or keys. The app's window shows only how long a copy was, never
+  the text. Two development tools can show text, on the screen only: the phone test app, and
+  `clipctl run --show-text`.
 
 ## 9. Open issues
 
-1. **Certificate renewal:** certificates expire after 825 days. A paired device must accept a
+1. **Keys are in files** in test versions, see [section 5](#5-key-storage).
+2. **Certificate renewal:** certificates expire after 825 days. A paired device must accept a
    renewed certificate signed by the same key (Phase 3).
-2. **Removing a device and key rotation** across the group (Phase 3).
-3. **macOS pasteboard privacy:** if Apple turns the alert on by default, onboarding must ask for
-   "Always allow" (Phase 1).
-4. **Server-side TLS on Android, iOS and Linux** is untested so far. Run Spike C there before relying
+3. **Removing a device and key rotation** across the group (Phase 3).
+4. **Windows' own clipboard sync:** if the user has turned on "Sync across your devices" in Windows, what we write
+   to the clipboard could also go to Microsoft's cloud, like every other copy on that PC. We could mark our
+   clips with `CanUploadToCloudClipboard = 0`. The same question comes up for Apple's Universal Clipboard.
+5. **macOS pasteboard privacy:** if Apple turns the alert on by default, onboarding must ask for
+   "Always allow".
+6. **Server-side TLS on Android, iOS and Linux** is untested so far. Run Spike C there before relying
    on it: see `docs/spikes/PHASE-0-RESULTS.md`.
-5. A security review of pairing before v1.0 (Phase 6).
+7. A security review of pairing before v1.0 (Phase 6).

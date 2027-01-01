@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.2 (18 Dec 2026): Phase 0 in progress |
+| **Status** | v0.3 (1 Jan 2027): Phase 0 is done. Phase 1, step 1 (text between Mac and Windows) is built, the test on a real PC comes next |
 | **Tech stack** | Flutter (Dart) + small native plugins (Swift, Kotlin, C++) |
 | **First milestone** | Mac ⇄ Windows text sync |
 | **Distribution** | Open source, direct downloads |
@@ -38,6 +38,8 @@
 | D10 | Plugin structure | **One multi-platform plugin** (`clip_platform`) instead of a federated plugin | Simpler. Nobody else will add platform implementations |
 | D11 | Transport security | **Standard mutual TLS 1.3**: paired certificates are the only trust anchors, clients pin the server's key. Device ID = SHA-256 of the public key | Spike C passed on macOS and Windows; strangers are rejected during the TLS handshake |
 | D12 | Tests and builds | **Run locally.** Tests, lint and debug builds run on the developer's machine before every push. GitHub Actions is only for signed release builds, started by hand | Project rule |
+| D13 | Sync | **The device you copied on sends to all its paired devices.** Nobody passes on the clips of others. Every clip says how long ago it was copied, so the clocks of the devices needn't agree | Simple, and one device being away doesn't stop the others |
+| D14 | Pairing computers | **Both users compare a 6-digit code.** Commitment first, then the random numbers: 1 chance in 100,000 for an attacker each time you open pairing | No camera needed, nothing to type |
 
 ---
 
@@ -156,10 +158,10 @@ sequenceDiagram
 
 ### 5.1 Finding devices
 
-1. **Bonjour / mDNS (primary):** each device advertises `_cpclipboard._tcp` (a placeholder until we have a product name) with a TXT record holding the device ID, protocol version and port. The `bonsoir` Flutter plugin uses each OS's own service: Bonjour on Apple, `NsdManager` on Android, the WinDNS API on Windows.
+1. **Bonjour / mDNS (primary):** each device advertises `_cpclipboard._tcp` with its port and the protocol version. Who it is, others find out over TLS. The `bonsoir` Flutter plugin uses each OS's own service: Bonjour on Apple, `NsdManager` on Android, the WinDNS API on Windows.
 2. **UDP multicast announcements (fallback, desktop + Android):** similar to LocalSend's discovery, for networks where mDNS is unreliable. iOS needs a special Apple entitlement for raw multicast, so the iPhone uses Bonjour only.
 3. **Manual:** "Add device by IP", and QR codes that contain the addresses. Every device remembers its peers' last addresses and checks them again after network changes and sleep/wake. A device can have several addresses (Ethernet and Wi-Fi), so try them all.
-4. **Privacy:** the advertisement contains a random device ID, not your name. Names are exchanged only over encrypted connections between paired devices.
+4. **Privacy:** the advertisement contains a random name that changes on every launch. Names are exchanged only over encrypted connections, between paired devices or while you have pairing open.
 
 ### 5.2 Transport
 
@@ -169,25 +171,26 @@ sequenceDiagram
   - ✅ **Spike C confirmed** on macOS and Windows that Dart's TLS server accepts a self-signed client certificate once it is added as trusted, and rejects all others. The planned fallback (signing a challenge at the application level) isn't needed.
 - Metadata is JSON, data is binary. Downloads support **HTTP Range**, so they can resume.
 
-### 5.3 API v1 (sketch; the full spec goes in `docs/PROTOCOL.md`)
+### 5.3 API v1 (overview; `docs/PROTOCOL.md` has the details)
 
 | Method | Path | Who can call it | Purpose |
 |---|---|---|---|
 | GET | `/v1/info` | anyone | Protocol version, capabilities, device ID |
 | POST | `/v1/pair/*` | anyone, **only while pairing mode is open** | Pairing handshake ([section 6](#6-pairing--security)) |
+| POST | `/v1/hello` | paired devices | "I'm here": exchange names and clocks, and check that both can reach each other |
 | POST | `/v1/clips` | paired devices | Push a new clip: metadata, with small data inline |
 | GET | `/v1/clips/latest` | paired devices | The newest clip this device knows (used by iPhone "Get Latest Clip") |
 | GET | `/v1/clips/{id}/items/{n}` | paired devices | Download one representation or file (Range supported) |
 | POST | `/v1/group` | paired devices | Group changes: device added, removed, renamed |
 
-Example clip announcement:
+Example clip announcement, as planned for Phase 2. Phase 1 sends only the first item:
 
 ```json
 {
-  "id": "01JFQ8Z6R8K2V6Q0TS3M5Y7C1B",
-  "origin": "dev_7f3a9c",
+  "id": "5f0c1a8e9b7d4c62a1e03b58d7f6c294",
+  "origin": "9b4b2840…",
   "clock": { "wall": 1766052151123, "counter": 0 },
-  "sensitive": false,
+  "ageMs": 12,
   "items": [
     { "type": "text/plain", "size": 14, "sha256": "…", "inline": "Hello from Mac" },
     { "type": "text/html", "size": 21, "sha256": "…", "inline": "<b>Hello</b> from Mac" },
@@ -200,9 +203,9 @@ Example clip announcement:
 Rules:
 
 - **Inline** up to 256 KB. Larger items are fetched by URL. By default they are **prefetched** up to 20 MB; anything bigger is downloaded **on paste or on demand**.
-- **Ordering:** last-writer-wins using a **hybrid logical clock** (wall time + counter, device ID breaks ties), so small clock differences between devices don't matter.
-- **De-duplication:** if the content hash matches what's already on the clipboard, do nothing.
-- **Expiry:** clips older than 2 minutes are not applied automatically. They go to history.
+- **Ordering:** the latest copy wins. The **time since the copy** decides, and for copies within 2 seconds a **hybrid logical clock** (wall time + counter, device ID breaks ties). So it doesn't matter if the clocks of the devices differ.
+- **De-duplication:** if the content matches what's already on the clipboard, do nothing.
+- **Expiry:** clips older than 2 minutes are not applied automatically. They go to history (from Phase 2 on).
 - **Versioning:** `/v1/` paths, a capabilities list in `/v1/info`, and unknown fields are ignored, so newer apps keep working with older ones.
 
 ---
@@ -283,7 +286,7 @@ The `super_clipboard` plugin does most of the reading and writing. It supports m
 
 ### macOS (menu-bar app)
 
-- **Watcher:** a Swift timer checks `NSPasteboard.general.changeCount` every ~300–500 ms. Measure whether App Nap slows the timer down. If it does, use `ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason:)`.
+- **Watcher:** a Swift timer checks `NSPasteboard.general.changeCount` every 150 ms, and reads a copy once nothing was added to it for 50 ms: many apps copy in steps, and mark a password last. `ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason:)` keeps App Nap from slowing the timer down.
 - **Writer:** `clearContents()`, then every representation plus our marker type. Large data uses lazy providers (`NSPasteboardItemDataProvider`).
 - `LSUIElement = YES` (menu bar only, no Dock icon). Start at login with `SMAppService.mainApp` (macOS 13+), e.g. through `launch_at_startup`.
 - Info.plist: `NSLocalNetworkUsageDescription` and `NSBonjourServices`. macOS 15+ asks the user for Local Network permission.
@@ -338,19 +341,20 @@ Flutter supports Linux, and clipboard watching works on X11. On Wayland, backgro
 CrossPlatform-ClipBoard/
 ├── apps/
 │   └── clip_app/                    # the Flutter app: macOS, Windows, Android, iOS (Linux later)
-│       ├── lib/                     # Phase 0: diagnostics screen + Bonjour discovery
-│       ├── integration_test/        # discovery test (Spike D)
+│       ├── lib/                     # the window for Mac and Windows, clipboard, Bonjour discovery
+│       │                            #   (phones still show the Phase 0 test screen)
+│       ├── integration_test/        # discovery, and sync with the real clipboard
 │       └── macos/  windows/  android/  ios/
 ├── packages/
-│   ├── clip_core/                   # pure Dart: app IDs, device identity, TLS helpers
-│   │                                #   (later: pairing, sync engine, transfers, history)
+│   ├── clip_core/                   # pure Dart: identity, TLS transport, pairing, sync engine
+│   │                                #   (later: transfers, history)
 │   ├── clip_platform/               # Flutter plugin: clipboard watch/write, markers, sensitive flags
 │   │   ├── macos/                   # Swift: changeCount polling, NSPasteboardItem writes
 │   │   ├── windows/                 # C++: AddClipboardFormatListener, registered marker format
 │   │   └── example/                 # demo app + integration tests (Spikes A and B)
 │   └── ClipLite/                    # (Phase 4) Swift client for iOS extensions
 ├── tools/
-│   └── clipctl/                     # Dart CLI "fake device" (Phase 0 Mac ⇄ Windows check)
+│   └── clipctl/                     # Dart CLI "fake device": pairs, sends and receives like the app
 └── docs/
     ├── PLAN.md  PROTOCOL.md  SECURITY.md
     └── spikes/PHASE-0-RESULTS.md
@@ -396,13 +400,28 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 
 ### Phase 1: MVP, Mac ⇄ Windows text (3–4 weeks)
 
-- [ ] `clip_core`: identity, discovery, HTTPS transport, `/v1/info`, `/v1/clips`, sync engine (clock, de-dup, echo prevention, expiry), settings.
-- [ ] Pairing v1: 6-digit code comparison (desktop ↔ desktop).
-- [ ] `clip_platform` for macOS and Windows: text read/write, watcher, marker, sensitive-content flags.
-- [ ] Menu bar (macOS) / tray (Windows): devices, Pair, Pause, Quit. Start at login. First-run onboarding.
-- [ ] `clipctl` fake device + automated two-device tests.
-- [ ] Tell the user when Windows Firewall blocks the app from receiving, and how to allow it.
-- [ ] Dev builds: notarized DMG, Windows installer.
+**Step 1: it works.** One window on each computer.
+
+- [x] `clip_core`: HTTPS transport, `/v1/info`, `/v1/hello`, `/v1/clips`, sync engine (clock, de-dup, echo prevention, expiry), connecting again after sleep/wake and network changes.
+- [x] Pairing v1: 6-digit code comparison (desktop ↔ desktop).
+- [x] `clip_platform` for macOS and Windows: text read/write, watcher, marker, sensitive-content flags (since Phase 0).
+- [x] The app on Mac and Windows: pair, devices and how they are doing, Pause, remove a device.
+- [x] `clipctl` fake device + automated two-device tests, also with the real app and the real clipboard.
+- [x] Notice when a firewall blocks the app from receiving, and say how to allow it.
+- [x] An independent review of pairing, transport and sync. It found one serious hole (a stranger could pass itself off as a paired device), which is fixed and has tests: [`SECURITY.md`](SECURITY.md#3-trust-model).
+- [ ] Test between a real Mac and a real Windows 11 PC: speed, sleep/wake, Wi-Fi change, firewall.
+
+Measured on one Mac (1 Jan 2027, release build, real clipboard, second device = `clipctl` on the same Mac): from the Mac 0.12 s (longest 0.22 s), to the Mac 0.01 s. Most of it is the wait for the next look at the clipboard.
+
+**Step 2: it's always there.**
+
+- [ ] Menu bar (macOS) / tray (Windows): devices, Pair, Pause, Quit. Keeps running when the window is closed. Starts at login. Runs only once.
+- [ ] First-run help.
+
+**Step 3: installers for testing.**
+
+- [ ] DMG and Windows installer with the firewall rule. Notarizing needs an Apple Developer account.
+- [ ] Keys in the macOS Keychain and the Windows Credential Manager ([`SECURITY.md`](SECURITY.md#5-key-storage)).
 
 **Exit (demo):** copy text on the Mac → `Ctrl+V` on Windows within ~0.3 s, and the other way round. Still works after sleep/wake, a Wi-Fi change and a reboot.
 
@@ -463,7 +482,7 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 ## 12. Testing & quality targets
 
 - **Unit tests (`clip_core`):** message encoding, clock ordering, de-dup and echo prevention, expiry, pairing-code derivation (test vectors shared with `ClipLite`), the file-name cleaner.
-- **Integration tests:** several in-process devices on localhost with fake clipboards, run locally before every push.
+- **Integration tests:** several in-process devices on localhost with fake clipboards, over real TLS. The app's window with a second device behind it (`apps/clip_app/test/desktop_app_test.dart`), and the real clipboard (`apps/clip_app/integration_test/sync_test.dart`). Run locally before every push.
 - **`clipctl` scenarios** against the real apps.
 - **Device matrix before each release:** macOS 14 / 15 / 26 · Windows 10 22H2 / 11 · Android 10 / 13 / 15 / 16 / 17 · iOS 17 / 18 / 26. Networks: home router, mesh, guest Wi-Fi (isolation), phone hotspot.
 - **Targets:**
@@ -501,9 +520,9 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 | Q1 | **Product name?** | ✅ Decided: keep **CrossPlatform ClipBoard**, app ID `io.crossp.clipboard` (D7) |
 | Q2 | **How will iPhone users install it?** iOS has no general sideloading. Options: TestFlight (paid Apple developer account; builds expire after 90 days), the App Store (open-source apps such as LocalSend and KDE Connect are there for free), or build-from-source only. The Apple Developer Program (US$99/year) is needed anyway to notarize the Mac app | TestFlight during development → free App Store release at v1.0. Desktop and Android stay direct-download |
 | Q3 | **License?** | ✅ Decided: **Apache-2.0** (D8) |
-| Q4 | **Minimum OS versions?** | macOS 13+, Windows 10 22H2+, Android 10+ (API 29), iOS 17+ |
+| Q4 | **Minimum OS versions?** | macOS 13+, Windows 10 22H2+, Android 10+ (API 29), iOS 17+. The Mac app is built for macOS 13+ since Phase 1 |
 | Q5 | **History on by default?** | On, 50 items / 24 h, local only, easy to turn off |
-| Q6 | **Send to all devices, or pick one?** | All by default, with per-device on/off |
+| Q6 | **Send to all devices, or pick one?** | All by default (since Phase 1), with per-device on/off |
 | Q7 | **Android power mode in v1?** | No. Add it later as an experimental option |
 
 ---

@@ -24,6 +24,10 @@ PC: Windows 11 Pro (x64), Flutter 3.44.7 / Dart 3.12.2. Tests run locally, on ea
 - Copying the same text twice still produces two events (`changeCount` changes every time).
 - App Nap: the watcher holds a `.userInitiatedAllowingIdleSystemSleep` activity while watching.
   Battery impact still needs measuring (Phase 6).
+- **Added in Phase 1:** `changeCount` goes up when an app *clears* the clipboard, not when it then adds the
+  text or marks it as a password. Reading at once missed copies, and sometimes read a password before it was
+  marked. Now the watcher waits until nothing was added for 50 ms. The app looks every 150 ms. Copies were
+  just as fast after its window had been hidden for 85 s.
 
 ## Spike B: Windows clipboard listener and writer ✅
 
@@ -72,6 +76,12 @@ probe:
 | keyUsage + extendedKeyUsage (made by `basic_utils`) | ❌ BoringSSL can't parse it, so we don't add these extensions |
 
 **Decision:** use standard mutual TLS. The signed-challenge fallback from the plan isn't needed.
+
+> **Correction (1 Jan 2027):** this spike missed a trap. Its pinning looked at the certificate that Dart's
+> `badCertificateCallback` gets, and that is the *last* one the server sends. A stranger could add the
+> certificate of a paired device after its own and was accepted. Fixed in Phase 1 by checking
+> `SecureSocket.peerCertificate`: see [`SECURITY.md`](../SECURITY.md#3-trust-model). The test here still
+> shows that a stranger without that trick is refused.
 
 End-to-end check with the compiled CLI on this Mac (two identities, `serve` + `send` + `peek`
 over TLS 1.3): ✅.
