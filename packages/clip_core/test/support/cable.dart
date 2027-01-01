@@ -17,12 +17,16 @@ class Cable {
   final ServerSocket _server;
   final _open = <_Wire>{};
   bool _pluggedIn = true;
+  Duration _hold = Duration.zero;
 
   /// Connect here to reach [target] through the cable.
   Endpoint get endpoint => Endpoint('127.0.0.1', _server.port);
 
   Future<void> _connect(Socket near) async {
     if (!_pluggedIn) return near.destroy();
+    final hold = _hold;
+    _hold = Duration.zero;
+    await Future<void>.delayed(hold);
     final Socket far;
     try {
       far = await Socket.connect(target.host, target.port);
@@ -33,6 +37,9 @@ class Cable {
     _open.add(wire);
     unawaited(wire.done.whenComplete(() => _open.remove(wire)));
   }
+
+  /// The next connection has to wait this long before anything gets through.
+  void holdNext(Duration time) => _hold = time;
 
   /// Breaks all connections. New ones don't work either.
   void unplug() {

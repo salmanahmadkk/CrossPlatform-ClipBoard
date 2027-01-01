@@ -3,12 +3,14 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:basic_utils/basic_utils.dart';
 import 'package:clip_core/clip_core.dart';
 import 'package:clip_core/src/node/messages.dart';
+import 'package:clip_core/src/transport/device_server.dart';
 import 'package:test/test.dart';
 
 import 'support/cable.dart';
@@ -272,9 +274,7 @@ void main() {
     pc.remember([mac.asPaired()]);
     await pc.start();
 
-    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final closedPort = closed.port;
-    await closed.close();
+    final closedPort = await _closedPort();
     mac.remember([
       pc.asPaired(
         at: [
@@ -374,9 +374,7 @@ void main() {
 
     // The PC tells a port that nothing listens on. That looks like a
     // firewall: the PC can reach the Mac, but the Mac can't reach the PC.
-    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final blocked = _BlockedNode(pc, closed.port);
-    await closed.close();
+    final blocked = _RedirectedNode(pc, await _closedPort());
     pc.remember([mac.asPaired()]);
     await blocked.start(port: 0, address: InternetAddress.loopbackIPv4);
     addTearDown(blocked.stop);
@@ -390,14 +388,134 @@ void main() {
     await until(() => mac.clipboard.text == 'this way works', 'the Mac has it');
   });
 
+  test('one slow connection does not count as a firewall', () async {
+    final port = await _closedPort();
+    final cable = await Cable.to(Endpoint('127.0.0.1', port));
+    addTearDown(cable.dispose);
+    mac.remember([pc.asPaired(at: const [])]);
+    await mac.start();
+    pc.remember([mac.asPaired()]);
+    final slow = _RedirectedNode(pc, cable.endpoint.port);
+    addTearDown(slow.stop);
+    final seen = <PeerStatus>{};
+    mac.node.events.listen((_) => seen.add(mac.statusOf(pc)));
+    cable.holdNext(const Duration(seconds: 3));
+    await slow.start(port: port, address: InternetAddress.loopbackIPv4);
+
+    await until(() => seen.contains(PeerStatus.blockedThere), 'it is too slow');
+    await until(
+      () => mac.statusOf(pc) == .connected && !slow.peers.single.blockedHere,
+      'both know better',
+    );
+    await settle();
+    expect(mac.statusOf(pc), PeerStatus.connected);
+    expect(slow.peers.single.blockedHere, isFalse);
+  });
+
+  test('a device that has just got through is not blocked, '
+      'even if it says so', () async {
+    final toPc = DeviceClient(
+      context: clientSecurityContext(mac.identity),
+      endpoints: () => [pc.endpoint],
+      accept: (id) => id == pc.identity.deviceId,
+    );
+    addTearDown(toPc.close);
+    // The Mac takes its time to answer. Its own hello overtakes the answer.
+    late final DeviceServer slowMac;
+    slowMac = await DeviceServer.start(
+      identity: mac.identity,
+      trustedCertificates: [pc.identity.certificatePem],
+      isPaired: (_) => true,
+      port: 0,
+      address: InternetAddress.loopbackIPv4,
+      routes: {
+        'POST /v1/hello': Route((_) async {
+          const clock = ClipClock(1);
+          await toPc.post(
+            '/v1/hello',
+            () => Hello(
+              name: 'Test Mac',
+              port: slowMac.port,
+              clock: clock,
+            ).toJson(),
+          );
+          return Reply(
+            const HelloReply(
+              name: 'Test Mac',
+              clock: clock,
+              reachable: false,
+            ).toJson(),
+          );
+        }),
+      },
+    );
+    addTearDown(slowMac.close);
+    pc.remember([
+      mac.asPaired(at: [Endpoint('127.0.0.1', slowMac.port)]),
+    ]);
+    await pc.start();
+    await until(() => pc.statusOf(mac) == .connected, 'the Mac is there');
+    await settle();
+    expect(pc.node.peers.single.blockedHere, isFalse);
+  });
+
+  test('two devices that call from unreachable addresses '
+      'do not call each other forever', () async {
+    final closedPort = await _closedPort();
+    // Each knows an address of the other that works.
+    final ports = [await _closedPort(), await _closedPort()];
+    mac.remember([
+      pc.asPaired(at: [Endpoint('127.0.0.1', ports[1])]),
+    ]);
+    pc.remember([
+      mac.asPaired(at: [Endpoint('127.0.0.1', ports[0])]),
+    ]);
+    final nodes = [
+      for (final device in [mac, pc]) _RedirectedNode(device, closedPort),
+    ];
+    var changes = 0;
+    for (final (i, node) in nodes.indexed) {
+      addTearDown(node.stop);
+      node.events.listen((_) => changes++);
+      await node.start(port: ports[i], address: InternetAddress.loopbackIPv4);
+    }
+    await until(
+      () => nodes.every((node) => node.peers.single.status == .connected),
+      'both are connected',
+    );
+    changes = 0;
+    await Future<void>.delayed(const Duration(seconds: 3));
+    expect(changes, lessThan(10));
+  });
+
+  test('a late failure does not hide a device that is back', () async {
+    // The Mac is still waiting at an old address of the PC.
+    final silent = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(silent.close);
+    final waiting = Completer<void>();
+    silent.listen((_) {
+      if (!waiting.isCompleted) waiting.complete();
+    });
+    mac.remember([
+      pc.asPaired(at: [Endpoint('127.0.0.1', silent.port)]),
+    ]);
+    await mac.start();
+    await waiting.future;
+
+    pc.remember([mac.asPaired()]);
+    await pc.start();
+    await until(() => mac.statusOf(pc) == .connected, 'the PC is back');
+    final seen = <PeerStatus>{};
+    mac.node.events.listen((_) => seen.add(mac.statusOf(pc)));
+    await Future<void>.delayed(const Duration(seconds: 4));
+    expect(seen, isNot(contains(PeerStatus.offline)));
+  });
+
   test(
     'a Mac that may not use the local network blames nobody else',
     () async {
-      await startPaired([mac, pc]);
-      await until(
-        () => mac.statusOf(pc) == .connected,
-        'the two know each other',
-      );
+      mac.remember([pc.asPaired(at: const [])]);
+      await mac.start();
       // macOS says "no route to host" at once, like for this address.
       final reachable = await mac.node.peers.single.helloFrom(
         InternetAddress('0.0.0.1'),
@@ -606,16 +724,25 @@ DeviceIdentity _identityWithSharedSubject(String name) {
   );
 }
 
-class _BlockedNode extends ClipNode {
-  _BlockedNode(TestDevice device, this._announcedPort)
+/// A port that nothing listens on.
+Future<int> _closedPort() async {
+  final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final port = socket.port;
+  await socket.close();
+  return port;
+}
+
+/// Tells others to connect to another port than the one it listens on.
+class _RedirectedNode extends ClipNode {
+  _RedirectedNode(TestDevice device, this._shownPort)
     : super(
         identity: device.identity,
         store: device.store,
         clipboard: device.clipboard,
       );
 
-  final int _announcedPort;
+  final int _shownPort;
 
   @override
-  int get port => _announcedPort;
+  int get port => _shownPort;
 }

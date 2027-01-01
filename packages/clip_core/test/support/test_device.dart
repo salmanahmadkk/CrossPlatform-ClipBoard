@@ -55,7 +55,7 @@ class TestDevice {
       Duration(milliseconds: 100),
     ],
     now: () => DateTime.now().add(clockError),
-    log: log.add,
+    log: (message) => log.add('${DateTime.now()} $message'),
   );
 
   Future<void> stop() async {
@@ -105,6 +105,15 @@ Future<List<TestDevice>> startPaired(List<TestDevice> devices) async {
       (device) => device.node.peers.every((peer) => peer.status == .connected),
     ),
     'all devices are connected',
+    details: () => [
+      for (final device in devices) ...[
+        for (final peer in device.node.peers)
+          '${device.identity.name} sees ${peer.device.name} as '
+              '${peer.status.name}'
+              '${peer.blockedHere ? ', and itself as blocked' : ''}',
+        for (final line in device.log) '  $line',
+      ],
+    ].join('\n'),
   );
   return devices;
 }
@@ -114,10 +123,13 @@ Future<void> until(
   bool Function() condition,
   String what, {
   Duration limit = const Duration(seconds: 10),
+  String Function()? details,
 }) async {
   final watch = Stopwatch()..start();
   while (!condition()) {
-    if (watch.elapsed > limit) fail('Waited in vain until $what');
+    if (watch.elapsed > limit) {
+      fail(['Waited in vain until $what', ?details?.call()].join('\n'));
+    }
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
 }

@@ -128,11 +128,18 @@ list.
 ```
 
 Before it answers, the receiver **connects back** to the caller's address and `port` (TLS only, at
-most 2 seconds) and remembers the address if that works. `reachable` says whether it did. If not,
-the caller's own firewall is probably in the way: it can send, but never receives. This is how the
-app notices a blocked Windows Firewall. `reachable` is left out if the receiver has "no route" to
-the caller. Then the reason is the receiver itself: a Mac on which the user hasn't allowed the app
-to use the local network.
+most 2 seconds). If that works, it remembers the address as the best one. `reachable` says whether
+the receiver can connect to the caller: just now, or to any of its addresses in the last 10 seconds.
+If not, the caller's own firewall is probably in the way: it can send, but never receives. This is
+how the app notices a blocked Windows Firewall. `reachable` is left out if the receiver has "no
+route" to the caller. Then the reason is the receiver itself: a Mac on which the user hasn't allowed
+the app to use the local network.
+
+**A slow connection looks just like a firewall.** So a receiver that can't connect to the caller says
+hello itself, and tries again after 1, 2, 4, 8, 15 and 30 seconds. When that gets through, both
+devices know better: whoever gets a request from the other device isn't blocked, even if an answer
+that arrives later says so. A receiver that got through in the last 10 seconds doesn't say hello.
+Otherwise two devices that can't connect *back* to each other would never stop.
 
 A device says hello when it starts, wakes up or changes the network, when discovery finds the
 other device or loses it, when the user opens the window, and after pairing.

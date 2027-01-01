@@ -49,6 +49,9 @@ abstract interface class PeerLinkOwner {
 
   void clipDelivered(PeerLink link, Clip clip, ClipResult result);
   void clipNotDelivered(PeerLink link, Clip clip);
+
+  /// For troubleshooting. Never gets any clipboard text.
+  void log(String message);
 }
 
 /// The connection to one paired device: where it is, how it's doing, and the
@@ -65,6 +68,16 @@ class PeerLink {
   /// Most devices have one or two addresses. More are leftovers from other
   /// networks.
   static const _maxEndpoints = 6;
+
+  /// Runs on evenly, even if the user changes the clock.
+  final _time = Stopwatch()..start();
+  static const _never = Duration(days: -1);
+
+  /// When we last got through to the device, unless a later try has failed.
+  Duration _reachedAt = _never;
+
+  /// When the device last got through to us.
+  Duration _heardAt = _never;
 
   late final _client = DeviceClient(
     context: clientSecurityContext(_owner.identity),
@@ -109,10 +122,7 @@ class PeerLink {
 
   /// The device has just sent us something.
   void heardFrom() {
-    if (_blockedHere) {
-      _blockedHere = false;
-      _owner.peerChanged(this);
-    }
+    _heard();
     if (_status != .connected) sayHello();
   }
 
@@ -123,15 +133,16 @@ class PeerLink {
   /// probably dead.
   void reconnect() {
     _client.reset();
+    _reachedAt = _never;
     sayHello();
     if (_outgoing != null) _sending.start();
   }
 
   /// The device said hello from [address]. Returns whether we can connect to
-  /// it there, or null if this computer can't tell.
+  /// it, or null if this computer can't tell.
   Future<bool?> helloFrom(InternetAddress address, Hello hello) async {
     final endpoint = Endpoint(address.address, hello.port);
-    _blockedHere = false;
+    _heard();
     _rename(hello.name);
     try {
       final connection = await connectToFirst(
@@ -142,13 +153,21 @@ class PeerLink {
       );
       connection.socket.destroy();
     } on DeviceUnreachable catch (error) {
+      _owner.log('Could not connect back to ${_device.name}: ${error.reason}');
+      // We got through a moment ago, perhaps to another of its addresses. And
+      // saying hello each time could go on forever, if the device can't
+      // connect back to us either.
+      if (_time.elapsed - _reachedAt < const Duration(seconds: 10)) return true;
+      _putLast(endpoint);
       // It has just called, so it is there. Then "no route" is about us, and
       // not about its firewall.
       _setStatus(error.noRoute ? .offline : .blockedThere);
+      // Or was it only slow? If this gets through, both devices know better.
+      sayHello();
       return error.noRoute ? null : false;
     }
     _putFirst(endpoint);
-    _setStatus(.connected);
+    _reached();
     if (_outgoing != null) _sending.start();
     return true;
   }
@@ -167,6 +186,7 @@ class PeerLink {
       _owner.clipNotDelivered(this, outgoing.clip);
       return true;
     }
+    final start = _time.elapsed;
     try {
       final reply = ClipReply.fromJson(
         await _client.post(
@@ -177,10 +197,10 @@ class PeerLink {
           ).toJson(),
         ),
       );
-      _setStatus(.connected);
+      _reached();
       _owner.clipDelivered(this, outgoing.clip, reply.result);
     } on DeviceUnreachable catch (error) {
-      await _didNotAnswer(error);
+      await _didNotAnswer(error, start);
       return false;
     } on Exception catch (error) {
       _answeredWith(error);
@@ -194,6 +214,7 @@ class PeerLink {
   }
 
   Future<bool> _sayHello() async {
+    final start = _time.elapsed;
     try {
       final reply = HelloReply.fromJson(
         await _client.post(
@@ -208,11 +229,12 @@ class PeerLink {
         ),
       );
       _owner.clock.observe(reply.clock);
-      _blockedHere = reply.reachable == false;
+      // Unless it has got through to us while it was answering.
+      _blockedHere = reply.reachable == false && _heardAt < start;
       _rename(reply.name);
-      _setStatus(.connected);
+      _reached();
     } on DeviceUnreachable catch (error) {
-      await _didNotAnswer(error);
+      await _didNotAnswer(error, start);
       return false;
     } on Exception catch (error) {
       _answeredWith(error);
@@ -220,8 +242,14 @@ class PeerLink {
     return true;
   }
 
-  Future<void> _didNotAnswer(DeviceUnreachable error) async {
-    if (error.connected && await _hangsUpOnUsOnly()) {
+  /// A try that began at [start] has failed.
+  Future<void> _didNotAnswer(DeviceUnreachable error, Duration start) async {
+    _owner.log('${_device.name} does not answer: ${error.reason}');
+    final refusesUs = error.connected && await _hangsUpOnUsOnly();
+    // Old news: meanwhile we got through in another way.
+    if (_reachedAt > start) return;
+    _reachedAt = _never;
+    if (refusesUs) {
       _setStatus(.notPairedThere);
     } else if (_status != .blockedThere) {
       _setStatus(.offline);
@@ -247,20 +275,47 @@ class PeerLink {
     }
   }
 
-  void _answeredWith(Exception error) => _setStatus(
-    error is DeviceRefused && error.code == 'not_paired'
-        ? .notPairedThere
-        : .connected,
-  );
+  void _answeredWith(Exception error) {
+    _owner.log('${_device.name} answered with $error');
+    _reached(
+      error is DeviceRefused && error.code == 'not_paired'
+          ? .notPairedThere
+          : .connected,
+    );
+  }
+
+  /// We got through to the device.
+  void _reached([PeerStatus status = .connected]) {
+    _reachedAt = _time.elapsed;
+    _setStatus(status);
+  }
+
+  /// The device got through to us, so our firewall lets it in.
+  void _heard() {
+    _heardAt = _time.elapsed;
+    if (!_blockedHere) return;
+    _blockedHere = false;
+    _owner.peerChanged(this);
+  }
 
   void _putFirst(Endpoint endpoint) {
     if (_device.endpoints.firstOrNull == endpoint) return;
-    _device = _device.copyWith(
-      endpoints: [
-        endpoint,
-        ..._device.endpoints.where((other) => other != endpoint),
-      ].take(_maxEndpoints).toList(),
-    );
+    _setEndpoints([
+      endpoint,
+      ..._device.endpoints
+          .where((other) => other != endpoint)
+          .take(_maxEndpoints - 1),
+    ]);
+  }
+
+  /// For an address that hasn't worked yet.
+  void _putLast(Endpoint endpoint) {
+    if (_device.endpoints.contains(endpoint)) return;
+    _setEndpoints([..._device.endpoints.take(_maxEndpoints - 1), endpoint]);
+  }
+
+  void _setEndpoints(List<Endpoint> endpoints) {
+    _device = _device.copyWith(endpoints: endpoints);
     _owner.peerChanged(this, save: true);
   }
 

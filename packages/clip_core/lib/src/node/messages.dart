@@ -259,9 +259,9 @@ final class HelloReply {
   final String name;
   final ClipClock clock;
 
-  /// Whether the answering device could connect back to the one that said
-  /// hello. If not, a firewall is probably in the way there. Null if the
-  /// answering device can't connect to anything itself.
+  /// Whether the answering device can connect to the one that said hello. If
+  /// not, a firewall is probably in the way there. Null if the answering
+  /// device can't connect to anything itself.
   final bool? reachable;
 
   Map<String, Object?> toJson() => {

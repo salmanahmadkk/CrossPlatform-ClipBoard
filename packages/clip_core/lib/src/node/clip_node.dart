@@ -354,4 +354,7 @@ class ClipNode implements PeerLinkOwner {
   @override
   void clipNotDelivered(PeerLink link, Clip clip) =>
       _tell(ClipNotSent(link.device, clip));
+
+  @override
+  void log(String message) => _log?.call(message);
 }
