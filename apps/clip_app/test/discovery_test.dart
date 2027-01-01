@@ -75,6 +75,20 @@ void main() {
     expect(discovery.current, isEmpty);
     expect(emitted.last, isEmpty);
   });
+
+  test('a late listener gets the devices found so far', () async {
+    // On iPhone, a shortcut can start the app in the background. The screen
+    // is built when the user opens the app, long after discovery is done.
+    await send(BonsoirDiscoveryServiceResolvedEvent(service: pc(port: 47873)));
+
+    final late = <List<NearbyDevice>>[];
+    discovery.devices.listen(late.add);
+    await pumpEventQueue();
+    expect(late.single.single.instanceName, 'cpclip-pc');
+
+    await send(BonsoirDiscoveryServiceLostEvent(service: pc()));
+    expect(late.last, isEmpty);
+  });
 }
 
 class _FakeBonsoir extends BonsoirPlatformInterface {

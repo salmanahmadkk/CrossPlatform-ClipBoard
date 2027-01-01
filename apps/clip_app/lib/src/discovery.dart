@@ -45,7 +45,17 @@ class DeviceDiscovery {
 
   /// The current list of devices whenever it changes (this device included,
   /// which proves the advertisement works).
-  Stream<List<NearbyDevice>> get devices => _controller.stream;
+  ///
+  /// A new listener first gets the devices found so far: on iPhone, a shortcut
+  /// can start the app in the background, long before there is a screen.
+  Stream<List<NearbyDevice>> get devices => Stream.multi((listener) {
+    if (_devices.isNotEmpty) listener.add(current);
+    final changes = _controller.stream.listen(
+      listener.add,
+      onDone: listener.close,
+    );
+    listener.onCancel = changes.cancel;
+  });
 
   List<NearbyDevice> get current => List.unmodifiable(_devices.values);
 
