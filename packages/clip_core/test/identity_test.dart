@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:basic_utils/basic_utils.dart';
 import 'package:clip_core/clip_core.dart';
 import 'package:test/test.dart';
 
@@ -41,6 +42,22 @@ void main() {
     final a = DeviceIdentity.generate(name: 'A');
     final b = DeviceIdentity.generate(name: 'B');
     expect(a.deviceId, isNot(b.deviceId));
+  });
+
+  test('every certificate has its own subject', () {
+    // BoringSSL looks up trusted certificates by subject. Of several with the
+    // same one, it lets in only the first.
+    final subjects = {
+      for (var i = 0; i < 3; i++)
+        X509Utils.x509CertificateFromPem(
+          DeviceIdentity.generate(name: 'Same name').certificatePem,
+        ).tbsCertificate!.subject['2.5.4.3'],
+    };
+    expect(subjects, hasLength(3));
+    for (final subject in subjects) {
+      expect(subject, startsWith('CrossPlatform ClipBoard '));
+      expect(subject!.length, lessThanOrEqualTo(64), reason: 'X.509 limit');
+    }
   });
 
   test('identity survives a JSON round trip', () {

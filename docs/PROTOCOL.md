@@ -9,7 +9,8 @@
 | | |
 |---|---|
 | Key | ECDSA P-256, created on first launch, never leaves the device |
-| Certificate | Self-signed X.509 v3, `CN=CrossPlatform ClipBoard device`, valid 825 days, starts 1 day in the past (clock skew), random 127-bit serial |
+| Certificate | Self-signed X.509 v3, valid 825 days, starts 1 day in the past (clock skew), random 127-bit serial number |
+| Subject | `CN=CrossPlatform ClipBoard <serial number>`. **Every certificate needs its own**, see [Transport](#3-transport) |
 | Extensions | **None.** Spike C: certificates with keyUsage/extendedKeyUsage made by `basic_utils` can't be parsed by BoringSSL |
 | Device ID | `hex(SHA-256(SubjectPublicKeyInfo DER))`, 64 lowercase hex characters. It identifies the key, so a renewed certificate keeps the same ID |
 | Name | What the user calls the device. Whoever receives one cleans it: one line, no invisible characters, at most 40 characters |
@@ -55,6 +56,10 @@ Later: QR codes, and UDP announcements on desktop and Android.
   - A newly paired device is accepted on its next connection, without a restart.
   - The TLS layer can't forget a certificate while it runs. So every request is checked against
     the list of paired devices too, and a removed device gets `403` at once.
+  - ⚠️ BoringSSL (Windows, Android, Linux) looks up trusted certificates **by subject**. Of several
+    with the same one it finds only the first, and refuses the other devices in the handshake.
+    macOS doesn't mind. Our first test versions gave every certificate the subject
+    `CN=CrossPlatform ClipBoard device`, so a Windows PC could work with only one of its devices.
 - **Client:** trusts **no** CA. It accepts a server only if `deviceId(serverCertificate)` is the
   device it meant to reach (pinning), and sends no request before this check. It shows its own
   certificate, except for pairing and for `GET /v1/info` to a device that isn't paired.

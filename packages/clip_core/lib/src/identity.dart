@@ -72,8 +72,12 @@ class DeviceIdentity {
     final pair = CryptoUtils.generateEcKeyPair(curve: 'prime256v1');
     final privateKey = pair.privateKey as ECPrivateKey;
     final publicKey = pair.publicKey as ECPublicKey;
+    final serialNumber = _randomSerialNumber();
     final csr = X509Utils.generateEccCsrPem(
-      const {'CN': 'CrossPlatform ClipBoard device'},
+      // Every certificate needs its own subject. On Windows, Android and
+      // Linux, TLS looks up trusted certificates by subject. Of several with
+      // the same one it finds only the first, and refuses the other devices.
+      {'CN': 'CrossPlatform ClipBoard $serialNumber'},
       privateKey,
       publicKey,
     );
@@ -81,7 +85,7 @@ class DeviceIdentity {
       privateKey,
       csr,
       profile.validityDays,
-      serialNumber: _randomSerialNumber(),
+      serialNumber: serialNumber,
       // Start a day early so small clock differences between devices
       // don't make a brand-new certificate "not yet valid".
       notBefore: DateTime.now().toUtc().subtract(const Duration(days: 1)),

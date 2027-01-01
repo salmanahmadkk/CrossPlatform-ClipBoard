@@ -6,6 +6,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:basic_utils/basic_utils.dart';
 import 'package:clip_core/clip_core.dart';
 import 'package:clip_core/src/node/messages.dart';
 import 'package:test/test.dart';
@@ -165,6 +166,27 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
+  });
+
+  test('two devices from before every certificate had its own subject '
+      'still work', () async {
+    final devices = [
+      for (final name in ['Old Mac', 'Old PC'])
+        TestDevice(name, identity: _identityWithSharedSubject(name)),
+    ];
+    for (final device in devices) {
+      addTearDown(device.dispose);
+      device.store.saveIdentity(device.identity);
+      expect(
+        device.store.loadOrCreateIdentity('New').certificatePem,
+        device.identity.certificatePem,
+      );
+    }
+    final [oldMac, oldPc] = await startPaired(devices);
+    oldMac.clipboard.copy('from the Mac');
+    await until(() => oldPc.clipboard.text == 'from the Mac', 'the PC has it');
+    oldPc.clipboard.copy('from the PC');
+    await until(() => oldMac.clipboard.text == 'from the PC', 'the Mac has it');
   });
 
   for (final (name, error) in [
@@ -562,6 +584,26 @@ void main() {
     await settle();
     expect('${mac.log}${pc.log}', isNot(contains('hunter2')));
   });
+}
+
+/// An identity as the first test versions made them.
+DeviceIdentity _identityWithSharedSubject(String name) {
+  final pair = CryptoUtils.generateEcKeyPair(curve: 'prime256v1');
+  final privateKey = pair.privateKey as ECPrivateKey;
+  return DeviceIdentity(
+    name: name,
+    certificatePem: X509Utils.generateSelfSignedCertificate(
+      privateKey,
+      X509Utils.generateEccCsrPem(
+        const {'CN': 'CrossPlatform ClipBoard device'},
+        privateKey,
+        pair.publicKey as ECPublicKey,
+      ),
+      825,
+      notBefore: DateTime.now().toUtc().subtract(const Duration(days: 1)),
+    ),
+    privateKeyPem: CryptoUtils.encodeEcPrivateKeyToPem(privateKey),
+  );
 }
 
 class _BlockedNode extends ClipNode {
