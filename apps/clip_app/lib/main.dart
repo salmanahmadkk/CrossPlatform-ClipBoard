@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import 'src/discovery.dart';
 import 'src/phase0_screen.dart';
+import 'src/phone_checks.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -44,6 +45,9 @@ Future<void> main() async {
         instanceName: discovery.instanceName,
         devices: discovery.devices,
         clipboardEvents: clipboardEvents,
+        phoneChecks: Platform.isAndroid || Platform.isIOS
+            ? const PhoneChecks()
+            : null,
       ),
     ),
   );

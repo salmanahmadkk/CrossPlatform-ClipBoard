@@ -16,7 +16,7 @@
 
 - One Flutter app runs on every device. It **watches the clipboard**. When you copy something, it **sends it over your local network** to **your own paired devices** only, encrypted, and they **put it on their clipboards**, ready to paste.
 - Devices **find each other automatically** (Bonjour/mDNS). You **pair each new device once** with a QR code or a 6-digit code, like Bluetooth. Paired devices form a **device group**, which takes the place of "signed in to the same Apple Account".
-- **Mac and Windows can be fully automatic.** **Android** receives automatically, but sending takes **one tap**, because Android 10+ blocks background apps from reading the clipboard. **iPhone/iPad** apps can't touch the clipboard in the background at all, so iPhone syncs **when the app opens**, through a **one-gesture Shortcut** (Back Tap / Action Button), and through a **Share extension**. These limits apply to every third-party app. Only features built into the OS get around them. See [section 3](#3-platform-reality-check-read-this-first).
+- **Mac and Windows can be fully automatic.** **Android** receives automatically, but sending takes **one tap**, because Android 10+ blocks background apps from reading the clipboard. **iPhone/iPad** apps can't touch the clipboard in the background at all, so iPhone syncs **when the app opens** (also with one tap in Control Center), through a **one-gesture Shortcut** (Back Tap / Action Button), and through a **Share extension**. These limits apply to every third-party app. Only features built into the OS get around them. See [section 3](#3-platform-reality-check-read-this-first).
 - **Build order:** Mac ⇄ Windows text → rich text & images → Android → iPhone → files → hardening & v1.0.
 - **Rough effort** for one full-time developer: **4–6 weeks** to the first Mac ⇄ Windows demo and **5–7 months** to v1.0 on all four platforms.
 
@@ -73,13 +73,13 @@ Apple's Universal Clipboard is part of the operating system, so it can do things
 | **macOS** | ✅ Yes. Poll `NSPasteboard.changeCount`. macOS has no "clipboard changed" event | ✅ Yes | Menu-bar app, starts at login, fully automatic |
 | **Windows** | ✅ Yes. `AddClipboardFormatListener` → `WM_CLIPBOARDUPDATE` event | ✅ Yes | Tray app, starts at login, fully automatic |
 | **Android 10+** | ⚠️ **Not in the background.** Only the app on screen or the default keyboard can read the clipboard | ✅ Yes. A foreground service can write the clipboard while in the background | Receives automatically. Sends with **one tap**: Quick Settings tile, notification button, Share, text-selection menu. Optional "power mode" |
-| **iPhone / iPad** | ❌ **No.** Apps can't read the clipboard in the background | ⚠️ Only while our app or a Shortcut is running | Syncs **when the app opens**. **One-gesture Shortcuts** (Back Tap, Action Button, Control Center). **Share extension** |
+| **iPhone / iPad** | ❌ **No.** Only the app on the screen can read the clipboard | ⚠️ Only while our app is on the screen, or through a Shortcut | Syncs **when the app opens**. **Control Center buttons** that open it. **One-gesture Shortcuts** (Back Tap, Action Button). **Share extension** |
 
 What to know per platform:
 
 - **macOS:** in macOS 15.4, Apple added pasteboard-privacy APIs (`NSPasteboard.accessBehavior` and "detect" methods) and previewed an alert for apps that read the clipboard without a paste action. In macOS 26 the alert appears to be opt-in. Apple has said it's coming, so we design for it: check `accessBehavior`, use the detect APIs, and if the alert ships, ask the user once to set our app to **Always Allow**.
 - **Android:** background clipboard reading has been blocked since Android 10. Android 12+ shows a toast when an app reads it. On **Android 17**, apps that target API 37 also need the new runtime permission **`ACCESS_LOCAL_NETWORK`** (in the "Nearby devices" group) to reach devices on the LAN.
-- **iPhone:** reading the clipboard from code shows an "Allow Paste" prompt unless the user sets **Settings › [App] › Paste from Other Apps › Allow**. Apple's `UIPasteControl` paste button never prompts, and `changeCount` / `hasStrings`-style checks don't prompt either. iOS suspends background apps, so they can't keep network connections open, and getting a push without the internet needs a special entitlement (see [Later ideas](#later-ideas)). The practical answer is Shortcuts: the system Shortcuts app reads and writes the clipboard, and our app only sends or returns the data.
+- **iPhone:** reading the clipboard from code shows an "Allow Paste" prompt unless the user sets **Settings › [App] › Paste from Other Apps › Allow**. Apple's `UIPasteControl` paste button never prompts, and `changeCount` / `hasStrings`-style checks don't prompt either. While our app is in the background, a real iPhone ignores both reading and writing, without an error or a prompt. The simulator allows it, so clipboard features always need a test on a real iPhone. iOS suspends background apps, so they can't keep network connections open, and getting a push without the internet needs a special entitlement (see [Later ideas](#later-ideas)). The practical answer is Shortcuts: the system Shortcuts app reads and writes the clipboard, and our app only sends or returns the data.
 - **Networks:** on some Wi-Fi networks devices can't see each other: guest networks, networks with "client/AP isolation", and some office and mesh setups. The fallbacks are UDP announcements, connecting by IP or QR code, and remembering each device's last address.
 
 ---
@@ -316,11 +316,12 @@ The `super_clipboard` plugin does most of the reading and writing. It supports m
 
 - **The Flutter app:** pairing (scan a QR code), devices, history, settings. **When opened**, it fetches the newest clip from the group and puts it on the clipboard. If something new was copied on the phone, it sends that instead (with `UIPasteControl`, or after the user sets "Paste from Other Apps → Allow").
 - **`ClipLite` Swift package:** a small second implementation of "send" and "fetch latest" with the same protocol. Keys are shared through a Keychain access group and the device list through an App Group container. This is needed because Flutter can't run inside extensions or background Shortcuts actions.
+- **Buttons for Control Center and the Action Button** (iOS 18+): "Send Clipboard" and "Receive Clipboard". The user only has to add them. Each tap opens our app, because iOS lets only the app on the screen use the clipboard. Both work on a real iPhone (Spike E).
 - **App Intents (Shortcuts actions):** "Send to My Devices" (input: text, image or file) and "Get Latest Clip" (returns it). The app comes with two ready-made Shortcuts:
   - **Send Clipboard** = *Get Clipboard* → *Send to My Devices*
   - **Receive Clipboard** = *Get Latest Clip* → *Copy to Clipboard*
 
-  Onboarding shows how to put them on **Back Tap** (Settings › Accessibility › Touch › Back Tap), the **Action Button** or **Control Center**. The Shortcuts app handles the clipboard itself, which is more reliable than our app touching it in the background. Spike E checks this.
+  Onboarding shows how to put them on **Back Tap** (Settings › Accessibility › Touch › Back Tap) or the **Action Button**. Here the Shortcuts app uses the clipboard and ours stays in the background, so the user stays in the app they are in. Still to check on a real iPhone.
 - **Share extension:** share text, photos or files from any app, and they land on your other devices' clipboards.
 - Info.plist: `NSLocalNetworkUsageDescription`, `NSBonjourServices` (`_cpclipboard._tcp`), `NSCameraUsageDescription`. No raw multicast, which would need an Apple entitlement.
 - The same app runs on iPad.
@@ -386,12 +387,12 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 - [x] **Spike A (macOS):** Swift `changeCount` watcher + writer with marker → events in Dart.
 - [x] **Spike B (Windows):** C++ `AddClipboardFormatListener` + writer with marker → events in Dart.
 - [x] **Spike C (the riskiest one):** Dart HTTPS server and client with self-signed certificates and **mutual TLS with pinning** between the Mac and the Windows PC. If the server can't accept self-signed client certificates, switch to the signed-challenge fallback ([5.2](#52-transport)).
-- [ ] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt. *(Mac ⇄ Windows works; Android and iPhone are left.)*
-- [ ] **Spike E (de-risk mobile early):** Android tile → invisible activity → clipboard read. iOS Shortcut chains *Get Clipboard → our App Intent* and *our intent → Copy to Clipboard*.
+- [x] **Spike D:** `bonsoir` discovery between Mac, Windows, Android and iPhone on your home router. Check the Windows Firewall prompt.
+- [x] **Spike E (de-risk mobile early):** Android tile → invisible activity → clipboard read. iOS Shortcut chains *Get Clipboard → our App Intent* and *our intent → Copy to Clipboard*. One tap works on a real Android phone and a real iPhone. On iPhone it's a Control Center button that opens our app. The Shortcut chains still need a test on a real iPhone, which moved to Phase 4.
 - [x] Write `docs/PROTOCOL.md` v0 and `docs/SECURITY.md`.
-- Results so far: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes A, B and C pass on Mac and Windows, and the two find each other. Real messages go both ways between the Mac and the PC over mutual TLS. Left: discovery on Android and iPhone, and Spike E.
+- Results: [`docs/spikes/PHASE-0-RESULTS.md`](spikes/PHASE-0-RESULTS.md). Spikes A, B and C pass on Mac and Windows. Real messages go both ways between the Mac and the PC over mutual TLS. The Mac and the PC, a real Android phone and a real iPhone find each other. One tap is enough to use the clipboard on both phones.
 
-**Exit:** a Mac and a Windows PC exchange a message securely (✅ 31 Dec 2026), and every spike result is written down (Spike E is left).
+**Exit:** a Mac and a Windows PC exchange a message securely (✅ 31 Dec 2026), and every spike result is written down (✅ 1 Jan 2027).
 
 ### Phase 1: MVP, Mac ⇄ Windows text (3–4 weeks)
 
@@ -428,7 +429,7 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 
 - [ ] Flutter iOS app: QR pairing, devices, history, sync on open, Paste-permission onboarding.
 - [ ] `ClipLite` Swift package, tested against the same protocol test vectors as `clip_core`.
-- [ ] App Intents + two ready-made Shortcuts + a Back Tap / Action Button setup guide.
+- [ ] Control Center buttons, App Intents, two ready-made Shortcuts, and a Back Tap / Action Button setup guide. First check the two Shortcuts on a real iPhone (left over from Spike E).
 - [ ] Share extension (text, images, files).
 - [ ] TestFlight builds (see Q2).
 
