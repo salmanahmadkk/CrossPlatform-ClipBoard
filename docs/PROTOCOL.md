@@ -135,11 +135,17 @@ how the app notices a blocked Windows Firewall. `reachable` is left out if the r
 route" to the caller. Then the reason is the receiver itself: a Mac on which the user hasn't allowed
 the app to use the local network.
 
-**A slow connection looks just like a firewall.** So a receiver that can't connect to the caller says
-hello itself, and tries again after 1, 2, 4, 8, 15 and 30 seconds. When that gets through, both
-devices know better: whoever gets a request from the other device isn't blocked, even if an answer
-that arrives later says so. A receiver that got through in the last 10 seconds doesn't say hello.
-Otherwise two devices that can't connect *back* to each other would never stop.
+**One failure proves nothing.** A slow connection looks just like a firewall, and so does a caller
+that falls asleep right after its hello. So both of them try again, after 1, 2, 4, 8, 15 and 30
+seconds:
+
+- **The receiver** says hello itself. When that gets through, both devices know better: whoever gets a
+  request from the other device isn't blocked, even if an answer that arrives later says so. A receiver
+  that got through in the last 10 seconds doesn't say hello. Otherwise two devices that can't connect
+  *back* to each other would never stop.
+- **The caller** says hello again when it hears `"reachable": false`. If the receiver can't connect back
+  a second time within a minute, then the caller is there, but something is in the way. Only then does
+  the app show it as blocked. Before that, it is just not reachable, like a device that is off.
 
 A device says hello when it starts, wakes up or changes the network, when discovery finds the
 other device or loses it, when the user opens the window, and after pairing.

@@ -23,7 +23,7 @@ enum PeerStatus {
   /// It doesn't answer. Maybe it's off, asleep or on another network.
   offline,
 
-  /// It reached us just now, but we can't reach it: its firewall is probably
+  /// It gets through to us, but we can't reach it: its firewall is probably
   /// in the way.
   blockedThere,
 
@@ -81,6 +81,10 @@ class PeerLink {
 
   /// When the device last got through to us.
   Duration _heardAt = _never;
+
+  /// When we last failed to connect back to it after its hello, unless we got
+  /// through since.
+  Duration _missedAt = _never;
 
   late final _client = DeviceClient(
     context: clientSecurityContext(_owner.identity),
@@ -149,7 +153,7 @@ class PeerLink {
   /// probably dead.
   void reconnect() {
     _client.reset();
-    _reachedAt = _never;
+    _reachedAt = _missedAt = _never;
     sayHello();
     if (_outgoing != null) _sending.start();
   }
@@ -158,6 +162,7 @@ class PeerLink {
   /// it, or null if this computer can't tell.
   Future<bool?> helloFrom(InternetAddress address, Hello hello) async {
     final endpoint = Endpoint(address.address, hello.port);
+    final calledAt = _time.elapsed;
     _heard();
     _rename(hello.name);
     try {
@@ -175,12 +180,19 @@ class PeerLink {
       // connect back to us either.
       if (_time.elapsed - _reachedAt < const Duration(seconds: 10)) return true;
       _putLast(endpoint);
+      // Maybe it was only slow. If this gets through, both devices know better.
+      sayHello();
       // It has just called, so it is there. Then "no route" is about us, and
       // not about its firewall.
-      _setStatus(error.noRoute ? .offline : .blockedThere);
-      // Or was it only slow? If this gets through, both devices know better.
-      sayHello();
-      return error.noRoute ? null : false;
+      if (error.noRoute) return null;
+      // Or it fell asleep right after its hello. Something is in the way only if
+      // it is still there, and then it calls again, see [_sayHello].
+      final sinceMiss = calledAt - _missedAt;
+      if (!sinceMiss.isNegative && sinceMiss < const Duration(minutes: 1)) {
+        _setStatus(.blockedThere);
+      }
+      _missedAt = _time.elapsed;
+      return false;
     }
     _putFirst(endpoint);
     _reached();
@@ -260,6 +272,9 @@ class PeerLink {
       _blockedHere = reply.reachable == false && _heardAt < start;
       _rename(reply.name);
       _reached();
+      // If it can't connect to us, call again: then it knows that we are still
+      // here. And maybe the user is changing the firewall right now.
+      return !_blockedHere;
     } on DeviceUnreachable catch (error) {
       await _didNotAnswer(error, start);
       return false;
@@ -314,6 +329,7 @@ class PeerLink {
   /// We got through to the device.
   void _reached([PeerStatus status = .connected]) {
     _reachedAt = _time.elapsed;
+    _missedAt = _never;
     _setStatus(status);
   }
 

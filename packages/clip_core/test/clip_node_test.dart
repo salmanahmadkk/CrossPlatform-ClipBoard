@@ -514,11 +514,38 @@ void main() {
 
     await until(() => blocked.peers.single.blockedHere, 'the PC has noticed');
     expect(blocked.peers.single.status, PeerStatus.connected);
-    expect(mac.statusOf(pc), PeerStatus.blockedThere);
+    await until(() => mac.statusOf(pc) == .blockedThere, 'and so has the Mac');
 
     // The PC can still send.
     pc.clipboard.copy('this way works');
     await until(() => mac.clipboard.text == 'this way works', 'the Mac has it');
+  });
+
+  test('a device that goes away right after its hello '
+      'does not count as blocked', () async {
+    mac.remember([pc.asPaired(at: const [])]);
+    await mac.start();
+    final port = await _closedPort();
+    Future<bool?> helloFromPc() => mac.node.peers.single.helloFrom(
+      InternetAddress.loopbackIPv4,
+      Hello(name: 'Test PC', port: port, clock: const ClipClock(1)),
+    );
+
+    // For example, it was awake only for a moment.
+    expect(await Future.wait([helloFromPc(), helloFromPc()]), [false, false]);
+    await settle();
+    expect(mac.statusOf(pc), PeerStatus.offline);
+
+    // The same after a sleep of the Mac, or on another network.
+    mac.node.reconnect();
+    expect(await helloFromPc(), isFalse);
+    await settle();
+    expect(mac.statusOf(pc), PeerStatus.offline);
+
+    // But now it calls again, so it is there, and something is in the way.
+    expect(await helloFromPc(), isFalse);
+    await settle();
+    expect(mac.statusOf(pc), PeerStatus.blockedThere);
   });
 
   test('one slow connection does not count as a firewall', () async {
@@ -535,7 +562,10 @@ void main() {
     cable.holdNext(const Duration(seconds: 3));
     await slow.start(port: port, address: InternetAddress.loopbackIPv4);
 
-    await until(() => seen.contains(PeerStatus.blockedThere), 'it is too slow');
+    await until(
+      () => mac.log.any((line) => line.contains('Could not connect back')),
+      'it is too slow',
+    );
     await until(
       () => mac.statusOf(pc) == .connected && !slow.peers.single.blockedHere,
       'both know better',
@@ -543,6 +573,7 @@ void main() {
     await settle();
     expect(mac.statusOf(pc), PeerStatus.connected);
     expect(slow.peers.single.blockedHere, isFalse);
+    expect(seen, isNot(contains(PeerStatus.blockedThere)));
   });
 
   test('a device that has just got through is not blocked, '
