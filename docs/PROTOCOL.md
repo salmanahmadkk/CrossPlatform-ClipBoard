@@ -1,6 +1,6 @@
 # Wire protocol (v1)
 
-> Status: what the app speaks since Phase 1 (text between Mac and Windows). Implemented in
+> Status: what the app speaks since Phase 1: text between Mac, Windows and Android. Implemented in
 > `packages/clip_core`; `tools/clipctl` uses the same code. `docs/PLAN.md` section 5 has the
 > reasoning. When the code and this document disagree, fix one of them in the same change.
 
@@ -166,7 +166,9 @@ the clips of others, so `origin` must be the caller.
 | `ageMs` | How long ago it was copied, by the sender's own clock, worked out right before sending |
 | `items` | The same content in different formats, at most 100. Phase 1 uses the first `text/plain` with `inline` text. Line ends are `\n` on the wire |
 
-A text may have up to 1,000,000 UTF-16 code units. The answer says what became of it:
+A text may have up to 1,000,000 UTF-16 code units. Android phones take only 250,000, because Android
+hands a copy from app to app in one piece of at most 1 MB. A longer text is refused with `413`. The
+answer says what became of it:
 
 ```json
 { "result": "applied" }
@@ -259,11 +261,19 @@ own is not taken over, and after the `counter` 2,147,483,647, `wall` goes up by 
 
 **No echo.** Every clip this app writes carries a private clipboard format named
 `io.crossp.clipboard.clip-id` with the clip ID: a custom pasteboard type on Apple platforms, a
-registered clipboard format (NUL-terminated UTF-8) on Windows. A clipboard change with the ID of
+registered clipboard format (NUL-terminated UTF-8) on Windows, an extra of the `ClipDescription`
+on Android. A clipboard change with the ID of
 the latest clip, or of one written in the last 10 seconds, is our own and isn't sent. An older ID
 means that the user picked the clip from a clipboard history, and that is a new copy.
 
 The same text copied again within 2 seconds isn't sent again. Clipboard managers do that.
+
+**Phones** can only look at the clipboard while the app is on the screen. So they know the clips that
+they have sent and received, but not what the user copied in other apps:
+
+- "Send clipboard" counts as a copy made at that moment, whatever is on the clipboard.
+- A clip with the same text as the last one is written again. Something else may be there by now.
+- A clip that arrives late can replace something newer that the user has copied on the phone.
 
 ## 6. Versioning
 

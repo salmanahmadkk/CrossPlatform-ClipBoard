@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.3 (1 Jan 2027): Phase 0 is done. Phase 1, step 1 (text between Mac and Windows) is built, the test on a real PC comes next |
+| **Status** | v0.4 (2 Jan 2027): text works between a real Mac and a real Windows PC (Phase 1, step 1), and Android phones can join (first part of Phase 3). Next: the tests with sleep and a Wi-Fi change, then the menu bar and the tray |
 | **Tech stack** | Flutter (Dart) + small native plugins (Swift, Kotlin, C++) |
 | **First milestone** | Mac ⇄ Windows text sync |
 | **Distribution** | Open source, direct downloads |
@@ -304,15 +304,17 @@ The `super_clipboard` plugin does most of the reading and writing. It supports m
 
 ### Android
 
-- **Foreground service** (type `connectedDevice`) with a persistent notification: "Clipboard sync on · 3 devices · [Send clipboard] [Pause]". It runs a background Flutter engine with the same Dart sync engine (the pattern `flutter_foreground_task` uses), and the UI talks to it. Don't use the `dataSync` type: for apps targeting Android 15+, it is limited to 6 hours per 24 hours.
+- **Foreground service** (type `connectedDevice`, our own small Kotlin class) with a notification: a tap on it sends the clipboard, and it has a button to pause. There is one Flutter engine for the whole process, with the same Dart code as on the computers. The service keeps it running, and the activity only shows its screen. Don't use the `dataSync` type: for apps targeting Android 15+, it is limited to 6 hours per 24 hours.
 - **Receive:** `ClipboardManager.setPrimaryClip()` works from the background, so receiving is fully automatic. On Android 14+ also set `ClipDescription.EXTRA_IS_REMOTE_DEVICE`. Android 13+ shows its own "copied" preview, so we don't add our own toast.
-- **Send** (Android 10+ blocks background reads):
-  1. Opening the app reads the clipboard and sends it automatically.
-  2. A **notification button** and a **Quick Settings tile** open an invisible activity. It gets focus for a split second, reads the clipboard, sends it and closes.
-  3. A **Share target** for text, images and files.
-  4. A **text-selection menu** entry, "Send to my devices" (`ACTION_PROCESS_TEXT`).
+- **Send** (Android 10+ blocks background reads). Each way says on the screen which devices have got it:
+  1. Opening the app sends what was copied in the last 2 minutes. It also has a button for anything older.
+  2. A tap on the **notification** or on a **Quick Settings tile** opens an invisible activity. It gets focus for a split second, reads the clipboard, sends it and closes. Not only the button in the notification: Samsung phones (One UI 8) hide that until another tap, and put a new tile at the very end.
+  3. A **Share target**: text for now, images and files later.
+  4. A **text-selection menu** entry, "Send to my devices" (`ACTION_PROCESS_TEXT`). Samsung phones (One UI 8) hide it until the user turns it on in that menu: ⋮ → "Manage apps".
   5. *Optional power mode (experimental):* fully automatic sending by watching the system log. It needs a one-time `READ_LOGS` grant through ADB or Shizuku. KDE Connect does this. It can break after Android updates, so it stays off by default.
-- **Permissions:** notifications (13+), `ACCESS_LOCAL_NETWORK` (17+, when targeting API 37), camera (for QR), an exemption from battery optimization, and a Wi-Fi multicast lock only while discovering. Starts on boot.
+- **Permissions:** notifications (13+) and an exemption from battery optimization, which the app asks for after pairing. Later: `ACCESS_LOCAL_NETWORK` (17+, when targeting API 37) and the camera (for QR). Starts on boot and after an update.
+- **Discovery runs only while the screen is on,** because it keeps the Wi-Fi radio busy (multicast lock). Paired devices still reach the phone at the address they know, and the phone tells them when it changes.
+- **Limits:** Android hands a copy from app to app in one piece of at most 1 MB, so a phone takes and sends texts up to 250,000 characters. And it can't see copies made in other apps, so a copy from another device that arrives late (at most 2 minutes) can replace something newer that was copied on the phone.
 - Ship APKs on GitHub Releases, F-Droid and Obtainium. No Google Play Services needed.
 
 ### iPhone / iPad
@@ -341,8 +343,9 @@ Flutter supports Linux, and clipboard watching works on X11. On Wayland, backgro
 CrossPlatform-ClipBoard/
 ├── apps/
 │   └── clip_app/                    # the Flutter app: macOS, Windows, Android, iOS (Linux later)
-│       ├── lib/                     # the window for Mac and Windows, clipboard, Bonjour discovery
-│       │                            #   (phones still show the Phase 0 test screen)
+│       ├── lib/                     # the screens, clipboard, Bonjour discovery. Mac and Windows:
+│       │                            #   src/desktop, Android: src/android, all of them: src/views
+│       │                            #   (the iPhone still shows the Phase 0 test screen)
 │       ├── integration_test/        # discovery, and sync with the real clipboard
 │       └── macos/  windows/  android/  ios/
 ├── packages/
@@ -351,6 +354,7 @@ CrossPlatform-ClipBoard/
 │   ├── clip_platform/               # Flutter plugin: clipboard watch/write, markers, sensitive flags
 │   │   ├── macos/                   # Swift: changeCount polling, NSPasteboardItem writes
 │   │   ├── windows/                 # C++: AddClipboardFormatListener, registered marker format
+│   │   ├── android/                 # Kotlin: reads while the app has the focus, writes at any time
 │   │   └── example/                 # demo app + integration tests (Spikes A and B)
 │   └── ClipLite/                    # (Phase 4) Swift client for iOS extensions
 ├── tools/
@@ -373,7 +377,7 @@ Use **Dart pub workspaces** (built into Dart 3.6+) for the monorepo.
 | Self-signed X.509 certificates | `basic_utils` |
 | QR show / scan | `qr_flutter`, `mobile_scanner` |
 | History database | `drift` (SQLite) |
-| Android foreground service | `flutter_foreground_task` (or a custom Kotlin service) |
+| Android foreground service | none, a small Kotlin service of our own |
 | Desktop auto-update | `auto_updater` (Sparkle / WinSparkle) |
 | Notifications | `flutter_local_notifications` |
 | Network change events | `connectivity_plus` |
@@ -409,9 +413,13 @@ Rough estimates for **one full-time developer** (roughly double them for part-ti
 - [x] `clipctl` fake device + automated two-device tests, also with the real app and the real clipboard.
 - [x] Notice when a firewall blocks the app from receiving, and say how to allow it.
 - [x] An independent review of pairing, transport and sync. It found one serious hole (a stranger could pass itself off as a paired device), which is fixed and has tests: [`SECURITY.md`](SECURITY.md#3-trust-model).
-- [ ] Test between a real Mac and a real Windows 11 PC: speed, sleep/wake, Wi-Fi change, firewall.
+- [x] Test between a real Mac and a real Windows 11 PC: pairing, both directions, speed.
+- [ ] The same with sleep/wake and a Wi-Fi change.
 
-Measured on one Mac (1 Jan 2027, release build, real clipboard, second device = `clipctl` on the same Mac): from the Mac 0.12 s (longest 0.22 s), to the Mac 0.01 s. Most of it is the wait for the next look at the clipboard.
+Measured (1 Jan 2027, release builds, real clipboards):
+
+- **Mac ⇄ Windows PC, there and back:** 72 copies, half of them within 0.24 s, 9 of 10 within 0.38 s, longest 0.42 s. So one way takes about half of that. Nothing got lost.
+- **On one Mac,** with `clipctl` as the second device: from the Mac 0.12 s (longest 0.22 s), to the Mac 0.01 s. Most of it is the wait for the next look at the clipboard.
 
 **Step 2: it's always there.**
 
@@ -435,11 +443,26 @@ Measured on one Mac (1 Jan 2027, release build, real clipboard, second device = 
 
 ### Phase 3: Android (4–5 weeks)
 
-- [ ] Foreground service with the background Dart engine, start on boot, battery-optimization prompt.
-- [ ] Receive → clipboard, automatically.
-- [ ] Send: on app open, notification button, Quick Settings tile, Share target, text-selection menu.
+**Step 1: text.** Built before the rest of Phases 1 and 2, because it needs nothing from them.
+
+- [x] Foreground service with the background Dart engine, start on boot, battery-optimization prompt.
+- [x] Receive → clipboard, automatically.
+- [x] Send text: on app open, notification, Quick Settings tile, Share target, text-selection menu.
+- [x] Pairing with the 6-digit code, with any other device. Sensitive and remote-device flags.
+- [ ] Test between a real phone, a real Mac and a real Windows PC, over some days: battery, phone asleep for hours, leaving home and coming back.
+
+Measured (2 Jan 2027) with a Samsung Galaxy S22 Ultra (Android 16) over Wi-Fi, release build, second device = `clipctl` on a Mac:
+
+- **To the phone:** 30 texts, half of them on its clipboard within 0.06 s, longest 0.15 s. The same with the screen off and in Android's deep sleep (simulated).
+- **From the phone:** 0.22 s from the tap on the tile to the Mac (6 times, longest 0.26 s).
+- **250,000 characters:** 0.2 s to the phone, 0.3 s back.
+- After an update and after a restart (emulator), the phone shares again without opening the app.
+
+**Step 2:**
+
 - [ ] QR pairing (the phone scans the desktop) + group sync ([6.1](#61-pairing-once-per-device)).
-- [ ] Android 17 `ACCESS_LOCAL_NETWORK` flow. Sensitive and remote-device flags.
+- [ ] Android 17 `ACCESS_LOCAL_NETWORK` flow.
+- [ ] Our own app icon. Android shows it with every message, and it is still Flutter's.
 - [ ] *(Optional, experimental)* power mode.
 
 **Exit:** copy on the Mac → paste on Android anytime. Copy on Android → one tap → paste on Windows.
@@ -499,13 +522,13 @@ Measured on one Mac (1 Jan 2027, release build, real clipboard, second device = 
 | Risk | Impact | Mitigation |
 |---|---|---|
 | iPhone can't sync in the background | Users expect magic | Clear onboarding, sync on open, one-gesture Shortcuts, Share extension |
-| Android blocks background clipboard reads | Sending takes one tap | Tile, notification button, Share, text-selection menu; optional power mode |
+| Android blocks background clipboard reads | Sending takes one tap | Notification, tile, Share, text-selection menu; optional power mode |
 | The network blocks mDNS/multicast (guest Wi-Fi, isolation, some mesh routers) | Devices aren't found | UDP fallback, connect by IP / QR, remembered addresses, a **Connection test** screen |
 | Firewall or antivirus blocks connections | Silent failure | Installer firewall rule (Private networks), clear error messages, diagnostics |
 | Dart's TLS can't do mutual auth with self-signed certificates | Design change | Spike C goes first; the signed-challenge fallback is ready |
 | The macOS clipboard-privacy alert becomes the default | A prompt on every copy | `accessBehavior` check, "Always Allow" onboarding, detect APIs |
 | Android 17 local-network permission is denied | No sync | Explain before asking; show a clear "Permission needed" state |
-| Flutter engine inside an Android service | Memory, complexity | Known pattern; keep the background isolate small; a native Kotlin receive path as plan B |
+| Flutter engine inside an Android service | Memory, complexity | It works, and takes about 50 MB on a real phone. A native Kotlin receive path stays plan B |
 | The protocol exists twice (Dart + Swift `ClipLite`) | The two drift apart | Keep `ClipLite` tiny (send + fetch), shared test vectors, `PROTOCOL.md` as the single source of truth |
 | Sensitive data leaks | Loss of trust | Concealed-type checks, excluded apps, history off switch, E2E encryption, no cloud |
 | iPhone has no real "direct download" | iPhone users can't install | Decide Q2 (TestFlight / App Store) |

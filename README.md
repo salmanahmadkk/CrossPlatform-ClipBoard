@@ -2,8 +2,8 @@
 
 Copy on one device, paste on any other: **Mac, Windows, iPhone/iPad and Android**, over your **local network only**. No cloud, no account, end-to-end encrypted.
 
-> **Status:** early test version. **Text between Mac and Windows** is built (Phase 1, step 1). There is no installer
-> yet, and phones come later. Read the **[build plan](docs/PLAN.md)**.
+> **Status:** early test version. **Text between Mac, Windows and Android** works. There is no installer yet, and
+> images, files and the iPhone come later. Read the **[build plan](docs/PLAN.md)**.
 
 ## How it will work
 
@@ -20,29 +20,38 @@ Copy on one device, paste on any other: **Mac, Windows, iPhone/iPad and Android*
 
 Built with Flutter plus small native plugins (Swift, Kotlin, C++).
 
-## Try it: text between a Mac and a Windows PC
+## Try it: text between a Mac, a Windows PC and an Android phone
 
-You need [Flutter](https://docs.flutter.dev/get-started/install) 3.44 or newer on both, plus Xcode on the Mac and
-Visual Studio 2022 with "Desktop development with C++" on the PC. Both must be in the same network.
+You need [Flutter](https://docs.flutter.dev/get-started/install) 3.44 or newer, plus Xcode for the Mac app, Visual
+Studio 2022 with "Desktop development with C++" for the Windows app, and Android Studio for the Android app. All
+devices must be in the same network.
 
-1. Build the app on each computer:
+1. Build the app:
 
    ```bash
    flutter pub get                       # once, at the repository root
    cd apps/clip_app
-   flutter build macos --release         # Mac
-   flutter build windows --release       # PC
+   flutter build macos --release         # on a Mac
+   flutter build windows --release       # on a PC
+   flutter build apk --release           # for Android 10 or newer
    ```
 
-2. Open it. The Mac app is in `build/macos/Build/Products/Release`, the Windows app in
-   `build\windows\x64\runner\Release`.
-   - **Mac:** allow it to find devices on your local network.
-   - **Windows:** allow it in the firewall for **private networks**. Don't close that question: Windows would
-     then block the app without asking again.
-3. Click **Pair a device** on both, pick the other computer on one of them, and compare the code.
-4. Copy text on one computer and paste it on the other.
+2. Open it on each device.
+   - **Mac:** it is in `build/macos/Build/Products/Release`. Allow it to find devices on your local network.
+   - **Windows:** it is in `build\windows\x64\runner\Release`. Allow it in the firewall for **private networks**.
+     Don't close that question: Windows would then block the app without asking again.
+   - **Android:** copy `build/app/outputs/flutter-apk/app-release.apk` to the phone and open it there, or run
+     `adb install` with it.
+3. Choose **Pair a device** on two devices, pick the other one on one of them, and compare the code. With three
+   devices, pair every two of them: a device sends its copies only to the ones it is paired with.
+4. Copy text on one device and paste it on another.
+   - The phone gets copies by itself, even while the app is closed.
+   - **To send from the phone,** copy the text, swipe down, and tap the app's notification. The tile **Send
+     clipboard** in the Quick Settings does the same, and so does opening the app. Android doesn't let an app see
+     the clipboard in the background, so it takes this one tap.
 
-For now, the app shares only while its window is open or minimized, and only text up to 1,000,000 characters.
+For now, the app on a computer shares only while its window is open or minimized. Only text is shared: up to
+1,000,000 characters between computers, and up to 250,000 with a phone.
 
 ## Repository
 
@@ -50,7 +59,7 @@ For now, the app shares only while its window is open or minimized, and only tex
 |---|---|
 | [`apps/clip_app`](apps/clip_app) | The Flutter app (macOS, Windows, Android, iOS) |
 | [`packages/clip_core`](packages/clip_core) | Pure Dart core: device identity, encrypted transport, pairing, sync rules |
-| [`packages/clip_platform`](packages/clip_platform) | Clipboard plugin: Swift (macOS), C++ (Windows) |
+| [`packages/clip_platform`](packages/clip_platform) | Clipboard plugin: Swift (macOS), C++ (Windows), Kotlin (Android) |
 | [`tools/clipctl`](tools/clipctl) | Command-line device without a screen, to test the app with |
 | [`docs`](docs) | [Plan](docs/PLAN.md), [protocol](docs/PROTOCOL.md), [security](docs/SECURITY.md) |
 
