@@ -268,9 +268,22 @@ void main() {
         ('Test Mac', ClipResult.applied),
         ('Test PC', null),
       ]);
-      expect(report.results.last.status, PeerStatus.offline);
+      // Maybe not yet in the report: Windows takes 2 seconds to find out that
+      // nobody listens there.
+      await until(() => phone.statusOf(pc) == .offline, 'the phone notices it');
       await pc.start(port: port);
       await until(() => pc.clipboard.text == 'from the phone', 'the PC has it');
+    });
+
+    test('says which device has to be paired again', () async {
+      await startPaired([phone, mac, pc]);
+      pc.node.forget(phone.identity.deviceId);
+      final report = await send('from the phone');
+      expect(report.results.last, (
+        deviceName: 'Test PC',
+        result: null,
+        status: PeerStatus.notPairedThere,
+      ));
     });
 
     test('does not wait long for a device that says nothing', () async {
