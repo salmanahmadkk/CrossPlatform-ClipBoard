@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 
+/// Whether people use this device with their fingers.
+bool isPhone(BuildContext context) => switch (Theme.of(context).platform) {
+  .android || .iOS => true,
+  _ => false,
+};
+
 /// The look of the app: a paper form with coloured copies. What you write on
-/// the white top sheet shows on the sheets below it. This computer is the top
+/// the white top sheet shows on the sheets below it. This device is the top
 /// sheet, and every paired device is one of the copies.
 @immutable
 class SheetColors extends ThemeExtension<SheetColors> {
@@ -51,7 +57,7 @@ class SheetColors extends ThemeExtension<SheetColors> {
   /// Behind the sheets.
   final Color desk;
 
-  /// The sheet of this computer.
+  /// The sheet of this device.
   final Color top;
 
   /// The sheets of the paired devices, in this order.

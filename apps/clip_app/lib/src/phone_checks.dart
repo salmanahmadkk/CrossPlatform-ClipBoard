@@ -16,7 +16,7 @@ class PhoneCheckResult {
       details = map['details']! as String,
       text = map['text'] as String?;
 
-  /// What started it: "tile", "notification", "Send Clipboard"…
+  /// What started it, such as "Send Clipboard".
   final String trigger;
   final String outcome;
   final String details;
@@ -25,7 +25,7 @@ class PhoneCheckResult {
   final String? text;
 }
 
-/// The Dart side of Spike E. The native sides are `MainActivity.kt` and
+/// The Dart side of Spike E on the iPhone. The native side is
 /// `ClipIntents.swift`.
 class PhoneChecks {
   const PhoneChecks();
@@ -39,27 +39,13 @@ class PhoneChecks {
     );
     return [for (final map in maps ?? const []) PhoneCheckResult.fromMap(map)];
   }
-
-  /// Android 13+: asks the user to add the Quick Settings tile. True if the
-  /// tile is there afterwards.
-  Future<bool> addTile() async =>
-      await channel.invokeMethod<bool>('addTile') ?? false;
-
-  /// Android: shows a notification with a "Send clipboard" button.
-  Future<void> showNotification() =>
-      channel.invokeMethod<void>('showNotification');
 }
 
-/// Shows the results, and the buttons to set the checks up.
+/// Shows the results, and the button to set the checks up.
 class PhoneChecksSection extends StatefulWidget {
-  const PhoneChecksSection({
-    super.key,
-    required this.checks,
-    required this.isAndroid,
-  });
+  const PhoneChecksSection({super.key, required this.checks});
 
   final PhoneChecks checks;
-  final bool isAndroid;
 
   @override
   State<PhoneChecksSection> createState() => _PhoneChecksSectionState();
@@ -72,10 +58,10 @@ class _PhoneChecksSectionState extends State<PhoneChecksSection> {
   @override
   void initState() {
     super.initState();
-    // The tile, the notification, Control Center and Shortcuts all run outside
-    // this screen, so there may be something new whenever the app comes back.
+    // Control Center and Shortcuts run outside this screen, so there may be
+    // something new whenever the app comes back.
     _lifecycle = AppLifecycleListener(onResume: _reload);
-    // On iPhone the action opens this screen, and its result comes after that.
+    // The action opens this screen, and its result comes after that.
     PhoneChecks.channel.setMethodCallHandler((_) => _reload());
     _reload();
   }
@@ -97,14 +83,11 @@ class _PhoneChecksSectionState extends State<PhoneChecksSection> {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       if (_results.isEmpty)
-        ListTile(
-          title: const Text('Nothing yet'),
+        const ListTile(
+          title: Text('Nothing yet'),
           subtitle: Text(
-            widget.isAndroid
-                ? 'Copy something in another app, then tap "Send clipboard" '
-                      'in Quick Settings or in the notification.'
-                : 'Copy something in another app, then tap "Send Clipboard" '
-                      'in Control Center or in the Shortcuts app.',
+            'Copy something in another app, then tap "Send Clipboard" in '
+            'Control Center or in the Shortcuts app.',
           ),
         ),
       for (final result in _results)
@@ -127,33 +110,15 @@ class _PhoneChecksSectionState extends State<PhoneChecksSection> {
           'copied. It does not send anything to your other devices yet.',
         ),
       ),
-      if (widget.isAndroid)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Wrap(
-            spacing: 8,
-            children: [
-              FilledButton.tonal(
-                onPressed: widget.checks.addTile,
-                child: const Text('Add the tile'),
-              ),
-              FilledButton.tonal(
-                onPressed: widget.checks.showNotification,
-                child: const Text('Show the notification'),
-              ),
-            ],
-          ),
-        )
-      else
-        // Apple's button that opens our page in the Shortcuts app
-        // (ShortcutsButton.swift).
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 16),
-          child: SizedBox(
-            height: 60,
-            child: UiKitView(viewType: 'io.crossp.clipboard/shortcuts_button'),
-          ),
+      // Apple's button that opens our page in the Shortcuts app
+      // (ShortcutsButton.swift).
+      const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16),
+        child: SizedBox(
+          height: 60,
+          child: UiKitView(viewType: 'io.crossp.clipboard/shortcuts_button'),
         ),
+      ),
     ],
   );
 }

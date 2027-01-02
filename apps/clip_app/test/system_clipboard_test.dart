@@ -33,6 +33,7 @@ ClipboardEvent _event({
   String? text,
   String? clipId,
   bool concealed = false,
+  DateTime? copiedAt,
   String? error,
 }) => ClipboardEvent(
   changeCount: 1,
@@ -41,6 +42,7 @@ ClipboardEvent _event({
   clipId: clipId,
   concealed: concealed,
   text: text,
+  copiedAt: copiedAt,
   error: error,
 );
 
@@ -56,6 +58,13 @@ void main() {
   test('text is a copy, and our own writes keep their marker', () async {
     final copy = await read(_event(text: 'hello', clipId: 'abc'));
     expect((copy.text, copy.clipId, copy.concealed), ('hello', 'abc', false));
+  });
+
+  test('the time of a copy is passed on, if the system tells it', () async {
+    final time = DateTime(2027, 1, 1, 14, 32);
+    final copy = await read(_event(text: 'hello', copiedAt: time));
+    expect(copy.copiedAt, time);
+    expect((await read(_event(text: 'hello'))).copiedAt, isNull);
   });
 
   test('sensitive content is passed on as such', () async {

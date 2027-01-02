@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:clip_core/clip_core.dart';
 import 'package:clip_platform/clip_platform.dart';
 
-/// The real clipboard of this computer.
+/// The real clipboard of this device.
 class SystemClipboard implements DeviceClipboard {
   SystemClipboard({ClipPlatform? platform, bool? isWindows})
     : _platform = platform ?? ClipPlatform(),
@@ -37,6 +37,11 @@ class SystemClipboard implements DeviceClipboard {
         markerFormat: AppIds.clipboardMarkerFormat,
       );
     }
+    return toCopy(event);
+  }
+
+  /// What [event] means for the other devices.
+  static LocalCopy toCopy(ClipboardEvent event) {
     final isCleared = event.formats.isEmpty && event.error == null;
     return LocalCopy(
       text: isCleared
@@ -46,8 +51,13 @@ class SystemClipboard implements DeviceClipboard {
           : event.text,
       clipId: event.clipId,
       concealed: event.concealed,
+      copiedAt: event.copiedAt,
     );
   }
+
+  /// What is on the clipboard now.
+  Future<ClipboardEvent> look() =>
+      _platform.snapshot(markerFormat: AppIds.clipboardMarkerFormat);
 
   @override
   Future<void> write(Clip clip) => _platform.writeText(

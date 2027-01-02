@@ -1,5 +1,5 @@
-import 'package:clip_app/src/desktop/pairing_view.dart';
-import 'package:clip_app/src/desktop/sheets.dart';
+import 'package:clip_app/src/views/pairing_view.dart';
+import 'package:clip_app/src/views/sheets.dart';
 import 'package:clip_core/clip_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,7 +18,7 @@ void main() {
       theme: sheetTheme(.light).copyWith(platform: platform),
       home: Scaffold(
         body: PairingView(
-          computerName: 'Test Mac',
+          deviceName: 'Test Mac',
           state: state,
           candidates: candidates,
           ownAddresses: const [

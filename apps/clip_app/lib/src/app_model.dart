@@ -9,24 +9,28 @@ import 'system_clipboard.dart';
 
 /// Something the user has to change outside the app.
 enum SetupProblem {
+  /// The phone is in no network that other devices could be in.
+  noNetwork,
+
   /// Devices on the network can't be found. On a Mac, the permission for the
   /// local network is probably missing.
   discovery,
 
-  /// The firewall of this computer doesn't let other devices in.
+  /// Other devices can't connect to this one. On a computer, its firewall is
+  /// probably in the way.
   firewall,
 }
 
 /// Something that happened with a clip, and when.
 typedef ClipEvent = ({DateTime time, NodeEvent event});
 
-/// Runs this computer as a device, and tells the screen when something
-/// changes.
+/// Runs this device, and tells the screen when something changes.
 class AppModel extends ChangeNotifier {
   AppModel(
     this.node, {
     DeviceDiscovery Function(int port)? newDiscovery,
     this.discoveryPatience = const Duration(seconds: 15),
+    this.watchesNetwork = true,
   }) : _newDiscovery = newDiscovery ?? ((port) => DeviceDiscovery(port: port));
 
   /// Opens the device that lives on this computer, and starts it.
@@ -49,12 +53,18 @@ class AppModel extends ChangeNotifier {
   /// How long to wait for our own advertisement to come back to us.
   final Duration discoveryPatience;
 
-  late final _watcher = NetworkWatcher(onChange: _onNetworkChange);
+  /// Whether to look for network changes. Otherwise, someone has to call
+  /// [networkChanged].
+  final bool watchesNetwork;
+
+  late final _watcher = NetworkWatcher(onChange: networkChanged);
   StreamSubscription<NodeEvent>? _events;
   DeviceDiscovery? _discovery;
   Future<void> _lastRestart = Future.value();
   Timer? _discoveryCheck;
   bool _stopped = false;
+  bool _isDiscoverable = true;
+  bool _hasNetwork = true;
   bool _discoveryFails = false;
   final _lastExchanges = <String, ClipEvent>{};
   ClipEvent? _lastCopy;
@@ -74,12 +84,32 @@ class AppModel extends ChangeNotifier {
   ClipEvent? lastExchangeWith(String deviceId) => _lastExchanges[deviceId];
 
   SetupProblem? get problem {
-    if (node.peers.any((peer) => peer.blockedHere)) return .firewall;
-    // While all devices are connected, nobody needs discovery.
+    // While all devices are connected, nobody needs discovery. And a phone
+    // that is the hotspot of the others is not on Wi-Fi itself.
     final allConnected =
         node.peers.isNotEmpty &&
         node.peers.every((peer) => peer.status == .connected);
+    if (!_hasNetwork && !allConnected) return .noNetwork;
+    if (node.peers.any((peer) => peer.blockedHere)) return .firewall;
     return _discoveryFails && !allConnected ? .discovery : null;
+  }
+
+  /// Whether this device can be found, and looks for others. That needs power,
+  /// so a phone stops it while its screen is off. The paired devices know each
+  /// other's addresses without it.
+  set isDiscoverable(bool value) {
+    if (value == _isDiscoverable) return;
+    _isDiscoverable = value;
+    if (_events != null) unawaited(_restartDiscovery());
+  }
+
+  /// This device was asleep, or is in another network now.
+  void networkChanged({bool hasNetwork = true}) {
+    _hasNetwork = hasNetwork;
+    notifyListeners();
+    if (_events == null) return; // [start] does it all.
+    node.reconnect();
+    unawaited(_restartDiscovery());
   }
 
   /// [port] and [address] are only for tests.
@@ -89,7 +119,7 @@ class AppModel extends ChangeNotifier {
   }) async {
     await node.start(port: port, address: address);
     _events = node.events.listen(_onEvent);
-    _watcher.start();
+    if (watchesNetwork) _watcher.start();
     unawaited(_restartDiscovery());
   }
 
@@ -115,18 +145,14 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _onNetworkChange() {
-    node.reconnect();
-    unawaited(_restartDiscovery());
-  }
-
   /// Advertises this device again, with its addresses of now.
   Future<void> _restartDiscovery() =>
       // One after the other: a network change often comes in several steps.
       _lastRestart = _lastRestart.then((_) async {
         _discoveryCheck?.cancel();
         await _discovery?.stop();
-        if (_stopped) return;
+        _discovery = null;
+        if (_stopped || !_isDiscoverable) return;
         final discovery = _discovery = _newDiscovery(node.port);
         // Everyone sees their own advertisement, if discovery works.
         void check() {

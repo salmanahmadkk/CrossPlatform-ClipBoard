@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 
 import 'phone_checks.dart';
 
-/// What phones show until they get the real app: the checks of Phase 0. This
-/// device, the devices found nearby (Spike D), and one-tap sending (Spike E).
+/// What the iPhone shows until it gets the real app: the checks of Phase 0.
+/// This device, the devices found nearby (Spike D), and one-tap sending (Spike
+/// E).
 class Phase0Screen extends StatelessWidget {
   const Phase0Screen({
     super.key,
@@ -29,10 +30,7 @@ class Phase0Screen extends StatelessWidget {
         children: [
           _Section(
             title: 'Send clipboard',
-            child: PhoneChecksSection(
-              checks: phoneChecks,
-              isAndroid: Theme.of(context).platform == TargetPlatform.android,
-            ),
+            child: PhoneChecksSection(checks: phoneChecks),
           ),
           _Section(
             title: 'This device',

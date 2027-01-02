@@ -1,13 +1,14 @@
-// The app's model with the real clipboard of this computer, paired with a
-// second device that lives inside the test. test/desktop_app_test.dart does
-// the same through the window.
+// The app's model with the real clipboard of this device, paired with a second
+// device that lives inside the test. test/desktop_app_test.dart does the same
+// through the window.
 //
-// Run on a desktop: `flutter test integration_test/sync_test.dart -d macos`
-// (or `-d windows`). The test overwrites the clipboard and restores its text
-// at the end.
+// Run: `flutter test integration_test/sync_test.dart -d macos` (or `-d windows`,
+// or an Android emulator: afterwards, the app is gone there). The test
+// overwrites the clipboard and restores its text at the end.
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clip_app/src/android/android_phone.dart';
 import 'package:clip_app/src/app_model.dart';
 import 'package:clip_app/src/system_clipboard.dart';
 import 'package:clip_core/clip_core.dart';
@@ -17,8 +18,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+/// A format that password managers add to say "don't record this".
+final concealedFormat = Platform.isWindows
+    ? 'ExcludeClipboardContentFromMonitorProcessing'
+    : Platform.isAndroid
+    ? 'android.content.extra.IS_SENSITIVE'
+    : 'org.nspasteboard.ConcealedType';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  final rules = Platform.isAndroid ? AndroidPhone.rules : const SyncRules();
 
   late Directory folder;
   late MemoryClipboard otherClipboard;
@@ -35,6 +45,7 @@ void main() {
       identity: store.loadOrCreateIdentity(name),
       store: store,
       clipboard: clipboard,
+      rules: rules,
     );
   }
 
@@ -80,7 +91,7 @@ void main() {
       if (event is ClipReceived) received++;
     });
     await other.start(port: 0, address: InternetAddress.loopbackIPv4);
-    model = AppModel(newNode('This computer', SystemClipboard()));
+    model = AppModel(newNode('This device', SystemClipboard()));
     await model.start(port: 0, address: InternetAddress.loopbackIPv4);
 
     final pairing = model.node.pairing..open();
@@ -103,6 +114,9 @@ void main() {
     if (savedText case final text?) await copyHere(text);
   });
 
+  // These are widget tests because Android gives no focus to an app that hasn't
+  // drawn anything, and without focus it can't see the clipboard.
+
   String words(int i) => 'clip-test-$i-${DateTime.now().microsecond}';
 
   void report(String direction, List<Duration> delays) {
@@ -115,7 +129,7 @@ void main() {
     expect(median, lessThan(300));
   }
 
-  test('copies get to the other device, and only once', () async {
+  testWidgets('copies get to the other device, and only once', (_) async {
     final delays = <Duration>[];
     final before = received;
     for (var i = 0; i < 20; i++) {
@@ -125,12 +139,14 @@ void main() {
       // Not always at the same moment between two looks at the clipboard.
       await Future<void>.delayed(Duration(milliseconds: 37 * i % 200));
     }
-    report('from this computer', delays);
+    report('from this device', delays);
     await Future<void>.delayed(const Duration(milliseconds: 500));
     expect(received - before, 20);
   });
 
-  test('copies from the other device can be pasted, and stay', () async {
+  testWidgets('copies from the other device can be pasted, and stay', (
+    _,
+  ) async {
     final delays = <Duration>[];
     final before = received;
     for (var i = 0; i < 20; i++) {
@@ -139,19 +155,22 @@ void main() {
       delays.add(
         await waitFor(
           () async => await clipboardText() == text,
-          'copy $i on the clipboard of this computer',
+          'copy $i on the clipboard of this device',
         ),
       );
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    report('to this computer', delays);
+    report('to this device', delays);
     // Nothing bounces back.
     await Future<void>.delayed(const Duration(seconds: 1));
     expect(received - before, 0);
   });
 
-  test('long and unusual text arrives unchanged', () async {
-    for (final text in ['ünïcödé 😀 \t tab\nsecond line\n', 'x' * 1000000]) {
+  testWidgets('long and unusual text arrives unchanged', (_) async {
+    for (final text in [
+      'ünïcödé 😀 \t tab\nsecond line\n',
+      'x' * rules.maxCharacters,
+    ]) {
       await copyHere(text);
       final there = await waitFor(
         () => otherClipboard.text == text,
@@ -176,15 +195,9 @@ void main() {
     }
   });
 
-  test('a password stays here', () async {
+  testWidgets('a password stays here', (_) async {
     final before = received;
-    await ClipPlatform().writeFormats({
-      'text': 'hunter2',
-      if (Platform.isWindows)
-        'ExcludeClipboardContentFromMonitorProcessing': ''
-      else
-        'org.nspasteboard.ConcealedType': '',
-    });
+    await ClipPlatform().writeFormats({'text': 'hunter2', concealedFormat: ''});
     await waitFor(
       () => model.lastCopy?.event is CopyKept,
       'the app has noticed the copy',

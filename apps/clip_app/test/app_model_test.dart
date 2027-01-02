@@ -159,6 +159,41 @@ void main() {
       expect(model.problem, isNull);
     });
 
+    test('stops while a phone sleeps, and starts again', () async {
+      await start();
+      await findOneself();
+      model.isDiscoverable = false;
+      await pumpEventQueue();
+      expect(bonsoir.discovery.isStopped, isTrue);
+      expect(bonsoir.broadcast.isStopped, isTrue);
+      // A network change does not start it either.
+      model.networkChanged();
+      await pumpEventQueue();
+      expect(bonsoir.searches, 1);
+      await pair(); // The others can still connect.
+
+      model.isDiscoverable = true;
+      await pumpEventQueue();
+      expect(bonsoir.searches, 2);
+      expect(bonsoir.discovery.isStopped, isFalse);
+      expect(bonsoir.broadcast.isStopped, isFalse);
+    });
+
+    test('of a phone without Wi-Fi is not the problem', () async {
+      model.networkChanged(hasNetwork: false);
+      await start();
+      expect(bonsoir.searches, 1);
+      expect(model.problem, SetupProblem.noNetwork);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(model.problem, SetupProblem.noNetwork);
+
+      model.networkChanged();
+      await pumpEventQueue();
+      expect(bonsoir.searches, 2);
+      await findOneself();
+      expect(model.problem, isNull);
+    });
+
     test('that never starts is a problem, but everything else works', () async {
       bonsoir.permission = Completer();
       await start();

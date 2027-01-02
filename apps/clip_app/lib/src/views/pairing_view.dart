@@ -3,11 +3,11 @@ import 'package:flutter/material.dart';
 
 import 'sheets.dart';
 
-/// Pairs this computer with another device, step by step.
+/// Pairs this device with another one, step by step.
 class PairingView extends StatelessWidget {
   const PairingView({
     super.key,
-    required this.computerName,
+    required this.deviceName,
     required this.state,
     required this.candidates,
     required this.ownAddresses,
@@ -17,7 +17,7 @@ class PairingView extends StatelessWidget {
     required this.onClose,
   });
 
-  final String computerName;
+  final String deviceName;
   final PairingState state;
   final List<PairingCandidate> candidates;
 
@@ -57,7 +57,7 @@ class PairingView extends StatelessWidget {
       Text('Pair a device', style: text.headlineSmall),
       const SizedBox(height: 4),
       Text(
-        'Open ${AppIds.displayName} on the other computer, and click “Pair a '
+        'Open ${AppIds.displayName} on the other device, and choose “Pair a '
         'device” there too. Then pick it here.',
         style: text.bodyMedium,
       ),
@@ -76,7 +76,7 @@ class PairingView extends StatelessWidget {
         top: Padding(
           padding: const .all(16),
           child: Text(
-            'This computer shows up there as “$computerName”.',
+            'This device shows up there as “$deviceName”.',
             style: text.bodyMedium,
           ),
         ),
@@ -162,7 +162,7 @@ class PairingView extends StatelessWidget {
       const SizedBox(height: 20),
       if (state.confirmedHere) ...[
         Text(
-          'Now click “Yes, same code” on “${state.deviceName}” too.',
+          'Now choose “Yes, same code” on “${state.deviceName}” too.',
           style: text.bodyMedium,
         ),
         const SizedBox(height: 16),
@@ -204,15 +204,17 @@ class PairingView extends StatelessWidget {
       Text('Paired with ${device.name}', style: text.headlineSmall),
       const SizedBox(height: 4),
       Text(
-        'Try it: copy some text here, then paste it on ${device.name}. It '
-        'works the other way round too.',
+        isPhone(context)
+            ? 'Try it: copy some text on ${device.name}. Then long-press in a '
+                  'text field on this device, and tap Paste.'
+            : 'Try it: copy some text here, then paste it on ${device.name}.',
         style: text.bodyMedium,
       ),
       const SizedBox(height: 20),
       SheetStack(
         top: Padding(
           padding: const .all(16),
-          child: Text(computerName, style: text.titleMedium),
+          child: Text(deviceName, style: text.titleMedium),
         ),
         copies: [
           Padding(
@@ -225,7 +227,7 @@ class PairingView extends StatelessWidget {
       Align(
         alignment: .centerLeft,
         child: FilledButton(
-          autofocus: true,
+          autofocus: !isPhone(context),
           onPressed: onClose,
           child: const Text('Done'),
         ),
@@ -267,9 +269,9 @@ String _explain(
         'it is a Windows PC, its firewall may block the app: then start '
         'from the PC.'
         '${Theme.of(context).platform == .macOS ? ' On this Mac, check System Settings, Privacy & Security, Local Network.' : ''}',
-  .notOpenThere => 'Click “Pair a device” on the other device first.',
+  .notOpenThere => 'Choose “Pair a device” on the other device first.',
   .busyThere => 'The other device is just pairing with another one.',
-  .thisDevice => 'That is the address of this computer.',
+  .thisDevice => 'That is the address of this device.',
   .incompatible =>
     'The other device answered something unexpected. Is the app up to '
         'date on both?',
@@ -344,6 +346,8 @@ class _ByAddressState extends State<_ByAddress> {
               child: TextField(
                 controller: _address,
                 autofocus: true,
+                keyboardType: .url,
+                autocorrect: false,
                 onSubmitted: (_) => _connect(),
                 decoration: InputDecoration(
                   labelText: 'Address',

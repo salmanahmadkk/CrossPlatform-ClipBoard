@@ -7,52 +7,50 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('a phone', () {
-    final calls = <String>[];
+  group('the iPhone', () {
     var results = <Map<String, Object?>>[];
 
     setUp(() {
-      calls.clear();
       results = [];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(PhoneChecks.channel, (call) async {
-            calls.add(call.method);
-            return switch (call.method) {
-              'results' => results,
-              'addTile' => true,
-              _ => null,
-            };
-          });
+          .setMockMethodCallHandler(
+            PhoneChecks.channel,
+            (call) async => call.method == 'results' ? results : null,
+          );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            SystemChannels.platform_views,
+            (call) async => null,
+          );
     });
 
-    Future<void> pumpPhone(WidgetTester tester, TargetPlatform platform) =>
-        tester.pumpWidget(
-          MaterialApp(
-            theme: ThemeData(platform: platform),
-            home: Phase0Screen(
-              identity: DeviceIdentity.generate(name: 'Test phone'),
+    Future<void> pumpPhone(WidgetTester tester) => tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: .iOS),
+        home: Phase0Screen(
+          identity: DeviceIdentity.generate(name: 'Test phone'),
+          instanceName: 'cpclip-me',
+          devices: Stream.value(const [
+            NearbyDevice(
               instanceName: 'cpclip-me',
-              devices: Stream.value(const [
-                NearbyDevice(
-                  instanceName: 'cpclip-me',
-                  addresses: ['192.0.2.2'],
-                  port: 47873,
-                  protocolVersion: 1,
-                ),
-                NearbyDevice(
-                  instanceName: 'cpclip-pc',
-                  addresses: ['192.0.2.3'],
-                  port: 47873,
-                  protocolVersion: 1,
-                ),
-              ]),
-              phoneChecks: const PhoneChecks(),
+              addresses: ['192.0.2.2'],
+              port: 47873,
+              protocolVersion: 1,
             ),
-          ),
-        );
+            NearbyDevice(
+              instanceName: 'cpclip-pc',
+              addresses: ['192.0.2.3'],
+              port: 47873,
+              protocolVersion: 1,
+            ),
+          ]),
+          phoneChecks: const PhoneChecks(),
+        ),
+      ),
+    );
 
     testWidgets('shows itself and the devices nearby', (tester) async {
-      await pumpPhone(tester, TargetPlatform.android);
+      await pumpPhone(tester);
       await tester.pump();
       expect(find.text('Test phone'), findsOneWidget);
       expect(find.text('cpclip-me (this device)'), findsOneWidget);
@@ -62,20 +60,20 @@ void main() {
     testWidgets('a clip read while the app was away shows up on return', (
       tester,
     ) async {
-      await pumpPhone(tester, TargetPlatform.android);
+      await pumpPhone(tester);
       await tester.pump();
       expect(find.text('Nothing yet'), findsOneWidget);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       results = [
         {
-          'trigger': 'tile',
+          'trigger': 'Send Clipboard',
           'outcome': 'sensitive',
           'details': 'text/plain · 90 ms',
           'text': null,
         },
         {
-          'trigger': 'tile',
+          'trigger': 'Send Clipboard',
           'outcome': 'read',
           'details': 'text/plain · 210 ms',
           'text': 'an address',
@@ -86,21 +84,14 @@ void main() {
 
       expect(find.text('Nothing yet'), findsNothing);
       expect(find.text('an address'), findsOneWidget);
-      expect(find.text('tile · text/plain · 210 ms'), findsOneWidget);
+      expect(find.text('Send Clipboard · text/plain · 210 ms'), findsOneWidget);
       expect(find.text('sensitive'), findsOneWidget);
-    });
-
-    testWidgets('the Android buttons reach the native side', (tester) async {
-      await pumpPhone(tester, TargetPlatform.android);
-      await tester.tap(find.text('Add the tile'));
-      await tester.tap(find.text('Show the notification'));
-      expect(calls, containsAll(['addTile', 'showNotification']));
     });
 
     testWidgets('a clip read while the app is on the screen shows up at once', (
       tester,
     ) async {
-      await pumpPhone(tester, TargetPlatform.android);
+      await pumpPhone(tester);
       await tester.pump();
       results = [
         {
@@ -119,17 +110,10 @@ void main() {
       expect(find.text('an address'), findsOneWidget);
     });
 
-    testWidgets('iPhone shows the Shortcuts button instead of the tile', (
-      tester,
-    ) async {
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform_views,
-        (call) async => null,
-      );
-      await pumpPhone(tester, TargetPlatform.iOS);
+    testWidgets('shows the Shortcuts button', (tester) async {
+      await pumpPhone(tester);
       await tester.pump();
       expect(find.byType(UiKitView), findsOneWidget);
-      expect(find.text('Add the tile'), findsNothing);
       expect(find.textContaining('Control Center'), findsOneWidget);
     });
   });

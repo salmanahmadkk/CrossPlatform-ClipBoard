@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From SheetColors in lib/src/views/sheets.dart. -->
+<resources>
+    <color name="desk">#1C1D36</color>
+    <color name="ink">#ECEDFC</color>
+</resources>

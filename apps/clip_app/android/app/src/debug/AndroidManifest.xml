@@ -4,11 +4,4 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application>
-        <!-- Spike E checks from `adb shell`. Only the shell and the system hold DUMP. -->
-        <receiver
-            android:name=".PhoneCheckReceiver"
-            android:exported="true"
-            android:permission="android.permission.DUMP" />
-    </application>
 </manifest>

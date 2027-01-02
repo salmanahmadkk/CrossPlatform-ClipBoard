@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="send_clipboard">Send clipboard</string>
+    <string name="send_to_my_devices">Send to my devices</string>
+    <string name="sharing">Sharing</string>
+    <string name="sharing_is_on">Sharing is on</string>
+    <string name="pause">Pause</string>
+    <string name="resume">Resume</string>
 </resources>

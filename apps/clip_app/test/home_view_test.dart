@@ -1,6 +1,7 @@
 import 'package:clip_app/src/app_model.dart';
 import 'package:clip_app/src/desktop/home_view.dart';
-import 'package:clip_app/src/desktop/sheets.dart';
+import 'package:clip_app/src/views/device_sheets.dart';
+import 'package:clip_app/src/views/sheets.dart';
 import 'package:clip_core/clip_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,7 +37,7 @@ void main() {
       theme: sheetTheme(.light).copyWith(platform: platform),
       home: Scaffold(
         body: HomeView(
-          computerName: 'Test Mac',
+          deviceName: 'Test Mac',
           paused: paused,
           devices: devices,
           lastCopy: lastCopy,
