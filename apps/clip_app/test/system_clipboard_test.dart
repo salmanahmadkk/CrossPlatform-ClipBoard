@@ -13,6 +13,7 @@ class _FakePlatform extends ClipPlatform {
   Stream<ClipboardEvent> watch({
     required String markerFormat,
     Duration pollInterval = Duration.zero,
+    Duration maxAge = Duration.zero,
   }) => Stream.fromIterable(events);
 
   @override

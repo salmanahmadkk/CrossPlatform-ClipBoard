@@ -1,5 +1,5 @@
 name: clip_platform
-description: "Clipboard watching and writing for CrossPlatform ClipBoard (macOS, Windows)."
+description: "Clipboard watching and writing for CrossPlatform ClipBoard (macOS, Windows, Android)."
 resolution: workspace
 version: 0.0.1
 publish_to: none
@@ -34,6 +34,9 @@ flutter:
   # adding or updating assets for this project.
   plugin:
     platforms:
+      android:
+        package: io.crossp.clip_platform
+        pluginClass: ClipPlatformPlugin
       macos:
         pluginClass: ClipPlatformPlugin
       windows:

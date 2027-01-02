@@ -1,8 +1,9 @@
-// Spikes A (macOS) and B (Windows): the native clipboard watcher and writer,
-// tested against the real system clipboard.
+// The native clipboard watcher and writer, tested against the real system
+// clipboard.
 //
-// Run on a desktop: `flutter test integration_test -d macos` (or `-d windows`).
-// The test overwrites the clipboard and restores its text at the end.
+// Run: `flutter test integration_test -d macos` (or `-d windows`, or an Android
+// emulator). The test overwrites the clipboard and restores its text at the
+// end.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -17,6 +18,8 @@ const marker = 'io.crossp.clipboard.clip-id';
 /// A format that password managers add to say "don't record this".
 final concealedFormat = Platform.isWindows
     ? 'ExcludeClipboardContentFromMonitorProcessing'
+    : Platform.isAndroid
+    ? 'android.content.extra.IS_SENSITIVE'
     : 'org.nspasteboard.ConcealedType';
 
 void main() {
@@ -35,22 +38,26 @@ void main() {
   });
 
   /// Starts watching, waits until the native side is listening, runs
-  /// [action], then returns the first event matching [where].
+  /// [action], then returns the first event after that which matches [where].
   Future<ClipboardEvent> changeAndWait(
     Future<void> Function() action,
     bool Function(ClipboardEvent) where,
   ) async {
     final completer = Completer<ClipboardEvent>();
+    var hasStarted = false;
     final subscription = clipboard
         .watch(
           markerFormat: marker,
           pollInterval: const Duration(milliseconds: 100),
         )
         .listen((event) {
-          if (where(event) && !completer.isCompleted) completer.complete(event);
+          if (hasStarted && where(event) && !completer.isCompleted) {
+            completer.complete(event);
+          }
         });
     try {
       await Future<void>.delayed(const Duration(milliseconds: 500));
+      hasStarted = true;
       await action();
       return await completer.future.timeout(const Duration(seconds: 5));
     } finally {
@@ -94,11 +101,42 @@ void main() {
   ) async {
     final event = await changeAndWait(
       () => clipboard.writeFormats({'text': 'hunter2', concealedFormat: ''}),
-      (e) => e.formats.contains(concealedFormat),
+      (e) => e.concealed,
     );
-    expect(event.concealed, isTrue);
     expect(event.text, isNull);
   });
+
+  testWidgets(
+    'Android tells when a copy was made, and hides it after a while',
+    (tester) async {
+      final before = DateTime.now();
+      final value = unique('external');
+      final event = await changeAndWait(
+        () => Clipboard.setData(ClipboardData(text: value)),
+        (e) => e.text == value,
+      );
+      final delay = event.copiedAt!.difference(before);
+      expect(delay, greaterThanOrEqualTo(Duration.zero));
+      expect(delay, lessThan(const Duration(seconds: 2)));
+
+      /// What a watcher reports that starts [pause] after a copy.
+      Future<List<String?>> reportedAfter(Duration pause) async {
+        await Clipboard.setData(ClipboardData(text: unique('before')));
+        await Future<void>.delayed(pause);
+        final events = <String?>[];
+        final subscription = clipboard
+            .watch(markerFormat: marker, maxAge: const Duration(seconds: 1))
+            .listen((event) => events.add(event.text));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        await subscription.cancel();
+        return events;
+      }
+
+      expect(await reportedAfter(Duration.zero), [startsWith('before')]);
+      expect(await reportedAfter(const Duration(milliseconds: 1200)), isEmpty);
+    },
+    skip: !Platform.isAndroid,
+  );
 
   // Many Mac apps copy in steps: they clear the clipboard, add the text, and
   // mark it as a password at the very end. macOS only counts the first step.

@@ -8,6 +8,7 @@ class ClipboardEvent {
     this.clipId,
     this.text,
     this.sourceApp,
+    this.copiedAt,
     this.error,
   });
 
@@ -23,15 +24,20 @@ class ClipboardEvent {
     clipId: map['clipId'] as String?,
     text: map['text'] as String?,
     sourceApp: map['sourceApp'] as String?,
+    copiedAt: switch (map['copiedAt']) {
+      final int time => DateTime.fromMillisecondsSinceEpoch(time),
+      _ => null,
+    },
     error: map['error'] as String?,
   );
 
   /// Counter that changes with every clipboard change: `changeCount` on
-  /// macOS, the clipboard sequence number on Windows.
+  /// macOS, the clipboard sequence number on Windows, the time of the copy on
+  /// Android.
   final int changeCount;
 
   /// Formats on the clipboard, by platform name (UTIs on Apple platforms,
-  /// format names such as `CF_UNICODETEXT` on Windows).
+  /// format names such as `CF_UNICODETEXT` on Windows, MIME types on Android).
   final List<String> formats;
 
   /// True if this app wrote the clip (it carries our marker format). The sync
@@ -52,8 +58,11 @@ class ClipboardEvent {
   /// name. Used for "excluded apps"; can be wrong or missing.
   final String? sourceApp;
 
+  /// When the user copied it. Only Android tells.
+  final DateTime? copiedAt;
+
   /// Set when the clipboard couldn't be read (for example `clipboard_busy`
-  /// on Windows when another app holds it open).
+  /// on Windows when another app holds it open, or `no_focus` on Android).
   final String? error;
 
   @override

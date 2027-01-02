@@ -14,15 +14,21 @@ class ClipPlatform {
   /// Clipboard changes. Listening starts the native watcher and cancelling
   /// stops it. Only changes after the native side starts are reported.
   ///
+  /// Android hides all changes from an app without input focus. When the app
+  /// gets the focus, the last one is reported, unless it is older than
+  /// [maxAge].
+  ///
   /// [markerFormat] is the private format that marks clips this app wrote.
   /// [pollInterval] only matters on macOS, which has no change event.
   Stream<ClipboardEvent> watch({
     required String markerFormat,
     Duration pollInterval = const Duration(milliseconds: 300),
+    Duration maxAge = const Duration(minutes: 2),
   }) => _events
       .receiveBroadcastStream({
         'markerFormat': markerFormat,
         'pollIntervalMs': pollInterval.inMilliseconds,
+        'maxAgeMs': maxAge.inMilliseconds,
       })
       .map((event) => ClipboardEvent.fromMap(event as Map<Object?, Object?>));
 
