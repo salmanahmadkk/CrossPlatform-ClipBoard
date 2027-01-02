@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| **Status** | v0.4 (2 Jan 2027): text works between a real Mac and a real Windows PC (Phase 1, step 1), and Android phones can join (first part of Phase 3). Next: the tests with sleep and a Wi-Fi change, then the menu bar and the tray |
+| **Status** | v0.4 (2 Jan 2027): text works between a real Mac, a real Windows PC and a real Android phone (step 1 of Phase 1 and of Phase 3). Next: the tests with sleep and a Wi-Fi change, then the menu bar and the tray |
 | **Tech stack** | Flutter (Dart) + small native plugins (Swift, Kotlin, C++) |
 | **First milestone** | Mac ⇄ Windows text sync |
 | **Distribution** | Open source, direct downloads |
@@ -449,7 +449,8 @@ Measured (1 Jan 2027, release builds, real clipboards):
 - [x] Receive → clipboard, automatically.
 - [x] Send text: on app open, notification, Quick Settings tile, Share target, text-selection menu.
 - [x] Pairing with the 6-digit code, with any other device. Sensitive and remote-device flags.
-- [ ] Test between a real phone, a real Mac and a real Windows PC, over some days: battery, phone asleep for hours, leaving home and coming back.
+- [x] Test between a real phone, a real Mac and a real Windows PC: pairing, and copy and paste in all directions.
+- [ ] The same over some days: battery, phone asleep for hours, leaving home and coming back.
 
 Measured (2 Jan 2027) with a Samsung Galaxy S22 Ultra (Android 16) over Wi-Fi, release build, second device = `clipctl` on a Mac:
 
