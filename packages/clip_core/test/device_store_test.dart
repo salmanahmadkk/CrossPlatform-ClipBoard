@@ -50,6 +50,15 @@ void main() {
     }
   });
 
+  test('a device remembers that sharing is paused', () {
+    store.loadOrCreateIdentity('Test Mac');
+    expect(store.loadPaused(), isFalse);
+    store.savePaused(true);
+    expect(store.loadPaused(), isTrue);
+    store.savePaused(false);
+    expect(store.loadPaused(), isFalse);
+  });
+
   test('other users of the computer can not read the key', () {
     store.loadOrCreateIdentity('Test Mac');
     expect(store.directory.statSync().modeString(), 'rwx------');

@@ -69,6 +69,28 @@ final class PairingChanged extends NodeEvent {
   const PairingChanged();
 }
 
+/// What became of a copy that the user has sent with a button.
+final class SendReport {
+  const SendReport.kept(KeepReason this.kept) : results = const [];
+
+  const SendReport.sent(this.results) : kept = null;
+
+  /// Why it stayed on this device. Null if it was sent.
+  final KeepReason? kept;
+
+  /// What each paired device did with it.
+  final List<SendResult> results;
+}
+
+/// What became of a copy on one paired device.
+typedef SendResult = ({
+  String deviceName,
+
+  /// Null if the device hasn't got the copy, at least not yet.
+  ClipResult? result,
+  PeerStatus status,
+});
+
 /// This device: its server, its clipboard, and the devices it is paired with.
 ///
 /// It doesn't search the network by itself: feed [updateNearby] with what
@@ -140,9 +162,15 @@ class ClipNode implements PeerLinkOwner {
   List<PairingCandidate> get candidates => _nearby.candidates;
 
   /// While true, nothing is sent and nothing received reaches the clipboard.
+  /// Stays that way after a restart.
   bool get paused => _engine.paused;
   set paused(bool value) {
     _engine.paused = value;
+    try {
+      _store.savePaused(value);
+    } on FileSystemException catch (error) {
+      _log?.call('The pause could not be saved: $error');
+    }
     if (!value) return;
     for (final link in _links.values) {
       link.dropClip();
@@ -154,6 +182,7 @@ class ClipNode implements PeerLinkOwner {
     int port = AppIds.defaultPort,
     InternetAddress? address,
   }) async {
+    _engine.paused = _store.loadPaused();
     for (final device in _store.loadDevices()) {
       _links[device.id] = PeerLink(this, device);
     }
@@ -213,6 +242,50 @@ class ClipNode implements PeerLinkOwner {
     }
   }
 
+  /// Sends [copy] to all paired devices because the user asks for it, and says
+  /// who has got it.
+  ///
+  /// Doesn't wait longer than [patience], and once one device has answered, no
+  /// longer than [grace] for the others. They may be switched off.
+  Future<SendReport> sendNow(
+    LocalCopy copy, {
+    Duration patience = const Duration(seconds: 4),
+    Duration grace = const Duration(seconds: 1),
+  }) async {
+    final OutgoingClip outgoing;
+    switch (_engine.sendNow(copy)) {
+      case KeepCopy(:final reason):
+        return SendReport.kept(reason);
+      case SendCopy(outgoing: final toSend):
+        outgoing = toSend;
+    }
+    _tell(CopyShared(outgoing.clip));
+    final links = [..._links.values];
+    final results = <PeerLink, ClipResult>{};
+    final answered = Completer<void>();
+    final tries = [
+      for (final link in links)
+        link.send(outgoing).then((result) {
+          if (result == null) return;
+          results[link] = result;
+          if (!answered.isCompleted) answered.complete();
+        }),
+    ];
+    await Future.any([
+      Future.wait(tries),
+      answered.future.then((_) => Future<void>.delayed(grace)),
+      Future<void>.delayed(patience),
+    ]);
+    return SendReport.sent([
+      for (final link in links)
+        (
+          deviceName: link.device.name,
+          result: results[link],
+          status: link.status,
+        ),
+    ]);
+  }
+
   /// Ends the pairing with a device. It can't send or get clips any more.
   void forget(String deviceId) {
     final link = _links.remove(deviceId);
@@ -244,7 +317,7 @@ class ClipNode implements PeerLinkOwner {
       case SendCopy(:final outgoing):
         _tell(CopyShared(outgoing.clip));
         for (final link in _links.values) {
-          link.send(outgoing);
+          unawaited(link.send(outgoing));
         }
       case KeepCopy(reason: .fromSync || .repeated):
         break;

@@ -104,6 +104,25 @@ void main() {
       expect(mac.clipboard.text, 'while the PC is paused');
     });
 
+    test('a device that was paused stays paused after a restart', () async {
+      final port = pc.node.port;
+      pc.node.paused = true;
+      await pc.stop();
+      await pc.start(port: port);
+      expect(pc.node.paused, isTrue);
+      mac.clipboard.copy('while the PC is paused');
+      await until(
+        () => mac.events.whereType<ClipSent>().isNotEmpty,
+        'the PC has answered',
+      );
+      expect(pc.clipboard.text, isNull);
+
+      pc.node.paused = false;
+      await pc.stop();
+      await pc.start(port: port);
+      expect(pc.node.paused, isFalse);
+    });
+
     test('a device that discovery loses is asked if it is there', () async {
       NearbyDevice advert(TestDevice device) => NearbyDevice(
         instanceName: 'cpclip-${device.identity.shortId}',
@@ -206,6 +225,120 @@ void main() {
       }
     });
   }
+
+  group('a copy that the user sends with a button', () {
+    late TestDevice phone;
+
+    setUp(() {
+      phone = TestDevice('Test phone');
+      addTearDown(phone.dispose);
+    });
+
+    Future<SendReport> send(String text) =>
+        phone.node.sendNow(LocalCopy(text: text));
+
+    List<(String, ClipResult?)> resultsOf(SendReport report) => [
+      for (final (:deviceName, :result, status: _) in report.results)
+        (deviceName, result),
+    ];
+
+    test('reaches every paired device, and the phone knows it', () async {
+      await startPaired([phone, mac, pc]);
+      // The second time, the computers have the text already.
+      for (final result in [ClipResult.applied, ClipResult.duplicate]) {
+        final report = await send('from the phone');
+        expect(report.kept, isNull);
+        expect(resultsOf(report), [('Test Mac', result), ('Test PC', result)]);
+      }
+      expect(mac.clipboard.text, 'from the phone');
+      expect(pc.clipboard.text, 'from the phone');
+      await until(
+        () => phone.events.whereType<ClipSent>().length == 4,
+        'both times, both devices are reported',
+      );
+    });
+
+    test('says which device has not got it, and goes on trying', () async {
+      await startPaired([phone, mac, pc]);
+      await settle(); // A hello may still be on its way.
+      final port = pc.node.port;
+      await pc.stop();
+      final report = await send('from the phone');
+      expect(resultsOf(report), [
+        ('Test Mac', ClipResult.applied),
+        ('Test PC', null),
+      ]);
+      expect(report.results.last.status, PeerStatus.offline);
+      await pc.start(port: port);
+      await until(() => pc.clipboard.text == 'from the phone', 'the PC has it');
+    });
+
+    test('does not wait long for a device that says nothing', () async {
+      final silent = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(silent.close);
+      silent.listen((_) {});
+      await startPaired([phone, mac]);
+      final lost = TestDevice('Lost PC');
+      addTearDown(lost.dispose);
+      await phone.stop();
+      phone.remember([
+        lost.asPaired(at: [Endpoint('127.0.0.1', silent.port)]),
+      ]);
+      await phone.start();
+
+      final watch = Stopwatch()..start();
+      final report = await phone.node.sendNow(
+        const LocalCopy(text: 'from the phone'),
+        grace: const Duration(milliseconds: 100),
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+      expect(resultsOf(report), [
+        ('Test Mac', ClipResult.applied),
+        ('Lost PC', null),
+      ]);
+
+      await mac.stop();
+      watch.reset();
+      final nobody = await phone.node.sendNow(
+        const LocalCopy(text: 'from the phone'),
+        patience: const Duration(milliseconds: 300),
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+      expect(resultsOf(nobody), [('Test Mac', null), ('Lost PC', null)]);
+    });
+
+    test('is reported as sent both times after a double tap', () async {
+      await startPaired([phone, mac]);
+      final reports = await Future.wait([send('twice'), send('twice')]);
+      for (final report in reports) {
+        expect(report.results.single.result, isNotNull);
+      }
+      expect(mac.clipboard.text, 'twice');
+    });
+
+    test('is reported as paused there', () async {
+      await startPaired([phone, mac]);
+      mac.node.paused = true;
+      final report = await send('from the phone');
+      expect(resultsOf(report), [('Test Mac', ClipResult.paused)]);
+    });
+
+    test('stays on the phone if it must', () async {
+      await startPaired([phone, mac]);
+      final report = await phone.node.sendNow(const LocalCopy(concealed: true));
+      expect(report.kept, KeepReason.concealed);
+      expect(report.results, isEmpty);
+      await settle();
+      expect(mac.events.whereType<ClipReceived>(), isEmpty);
+    });
+
+    test('goes nowhere if nothing is paired', () async {
+      await phone.start();
+      final report = await send('from the phone');
+      expect(report.kept, isNull);
+      expect(report.results, isEmpty);
+    });
+  });
 
   group('a device that is away', () {
     late int pcPort;

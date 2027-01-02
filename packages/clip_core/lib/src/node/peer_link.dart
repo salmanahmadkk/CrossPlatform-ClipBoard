@@ -65,6 +65,9 @@ class PeerLink {
   bool _blockedHere = false;
   OutgoingClip? _outgoing;
 
+  /// Completes after the first try to send [_outgoing].
+  Completer<ClipResult?>? _firstTry;
+
   /// Most devices have one or two addresses. More are leftovers from other
   /// networks.
   static const _maxEndpoints = 6;
@@ -101,9 +104,19 @@ class PeerLink {
 
   /// Sends [clip] now. If the device is away, tries again until the clip
   /// arrives, gets too old, or is replaced by a newer one.
-  void send(OutgoingClip clip) {
+  ///
+  /// The answer comes after the first try: what the device did with the clip,
+  /// or null if it hasn't got it. If a newer clip comes before that, then it is
+  /// the answer to the newer one.
+  Future<ClipResult?> send(OutgoingClip clip) {
     _outgoing = clip;
     _sending.start();
+    return (_firstTry ??= Completer()).future;
+  }
+
+  void _endFirstTry(ClipResult? result) {
+    _firstTry?.complete(result);
+    _firstTry = null;
   }
 
   /// Tells the device that we are here, and finds out if it is.
@@ -127,7 +140,10 @@ class PeerLink {
   }
 
   /// Forgets the clip that the device hasn't got yet.
-  void dropClip() => _outgoing = null;
+  void dropClip() {
+    _outgoing = null;
+    _endFirstTry(null);
+  }
 
   /// The computer was asleep, or the network changed. Old connections are
   /// probably dead.
@@ -173,6 +189,7 @@ class PeerLink {
   }
 
   void close() {
+    dropClip();
     _sending.stop();
     _greeting.stop();
     _client.close();
@@ -182,11 +199,13 @@ class PeerLink {
     final outgoing = _outgoing;
     if (outgoing == null) return true;
     if (outgoing.age(_owner.now()) > _owner.maxClipAge) {
-      _outgoing = null;
+      dropClip();
       _owner.clipNotDelivered(this, outgoing.clip);
       return true;
     }
     final start = _time.elapsed;
+    ClipResult? result;
+    var done = true;
     try {
       final reply = ClipReply.fromJson(
         await _client.post(
@@ -198,19 +217,27 @@ class PeerLink {
         ),
       );
       _reached();
+      result = reply.result;
       _owner.clipDelivered(this, outgoing.clip, reply.result);
     } on DeviceUnreachable catch (error) {
       await _didNotAnswer(error, start);
-      return false;
+      done = false;
     } on Exception catch (error) {
       _answeredWith(error);
-      // For example another app kept the clipboard there busy.
-      if (error is DeviceRefused && error.status >= 500) return false;
-      // Anything else would only happen again with the same clip.
-      _owner.clipNotDelivered(this, outgoing.clip);
+      if (error is DeviceRefused && error.status >= 500) {
+        // For example another app kept the clipboard there busy.
+        done = false;
+      } else {
+        // Anything else would only happen again with the same clip.
+        _owner.clipNotDelivered(this, outgoing.clip);
+      }
     }
-    if (identical(_outgoing, outgoing)) _outgoing = null;
-    return true;
+    // Unless a newer one has to go now.
+    if (identical(_outgoing, outgoing)) {
+      if (done) _outgoing = null;
+      _endFirstTry(result);
+    }
+    return done;
   }
 
   Future<bool> _sayHello() async {

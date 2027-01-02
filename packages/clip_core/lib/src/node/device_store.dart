@@ -4,11 +4,12 @@ import 'dart:io';
 import '../identity.dart';
 import '../paired_device.dart';
 
-/// What a device remembers between launches, in two files:
+/// What a device remembers between launches, in three files:
 ///
 /// ```text
 /// <directory>/identity.json   name, certificate and PRIVATE KEY
 /// <directory>/devices.json    the paired devices
+/// <directory>/settings.json   whether sharing is paused
 /// ```
 ///
 /// Only the user's own account can read them. docs/SECURITY.md, section 5,
@@ -20,6 +21,7 @@ class DeviceStore {
 
   File get _identityFile => _file('identity.json');
   File get _devicesFile => _file('devices.json');
+  File get _settingsFile => _file('settings.json');
 
   File _file(String name) =>
       File('${directory.path}${Platform.pathSeparator}$name');
@@ -43,8 +45,10 @@ class DeviceStore {
 
   void saveIdentity(DeviceIdentity identity) {
     directory.createSync(recursive: true);
-    // Windows: the user's folders are private already.
-    if (!Platform.isWindows) Process.runSync('chmod', ['700', directory.path]);
+    // On Windows and on phones, the folder is private already.
+    if (Platform.isMacOS || Platform.isLinux) {
+      Process.runSync('chmod', ['700', directory.path]);
+    }
     _write(_identityFile, identity.toJson());
   }
 
@@ -55,6 +59,13 @@ class DeviceStore {
 
   void saveDevices(Iterable<PairedDevice> devices) =>
       _write(_devicesFile, [for (final device in devices) device.toJson()]);
+
+  bool loadPaused() => switch (_read(_settingsFile)) {
+    {'paused': final bool paused} => paused,
+    _ => false,
+  };
+
+  void savePaused(bool paused) => _write(_settingsFile, {'paused': paused});
 
   static Object? _read(File file) =>
       file.existsSync() ? jsonDecode(file.readAsStringSync()) : null;

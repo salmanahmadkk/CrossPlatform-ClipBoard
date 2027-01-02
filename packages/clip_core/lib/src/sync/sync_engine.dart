@@ -2,7 +2,12 @@ import 'clip.dart';
 
 /// Something new on this device's clipboard.
 final class LocalCopy {
-  const LocalCopy({this.text, this.clipId, this.concealed = false});
+  const LocalCopy({
+    this.text,
+    this.clipId,
+    this.concealed = false,
+    this.copiedAt,
+  });
 
   /// The copied text. Empty if the clipboard was cleared, null if there is
   /// something else on it, like an image.
@@ -14,6 +19,9 @@ final class LocalCopy {
 
   /// The app it was copied from marked it as sensitive, like a password.
   final bool concealed;
+
+  /// When it was copied. Null means just now.
+  final DateTime? copiedAt;
 }
 
 /// A clip on its way from this device to others.
@@ -101,6 +109,7 @@ final class SyncRules {
     this.sameMoment = const Duration(seconds: 2),
     this.repeatWindow = const Duration(seconds: 2),
     this.echoWindow = const Duration(seconds: 10),
+    this.seesEveryCopy = true,
   });
 
   /// Older clips never replace the clipboard by themselves.
@@ -117,6 +126,10 @@ final class SyncRules {
 
   /// How long it may take until the clipboard reports what we wrote.
   final Duration echoWindow;
+
+  /// Whether this device notices everything that is copied on it. Phones only
+  /// let an app look at the clipboard while it is on the screen.
+  final bool seesEveryCopy;
 }
 
 /// Decides which copies are sent and which received clips reach the clipboard.
@@ -165,28 +178,56 @@ class SyncEngine {
       return const KeepCopy(KeepReason.repeated);
     }
 
-    final clock = this.clock.tick();
-    final reason = switch (text) {
-      _ when copy.concealed => KeepReason.concealed,
-      null => KeepReason.noText,
-      '' => KeepReason.empty,
-      _ when text.length > rules.maxCharacters => KeepReason.tooLong,
-      _ when paused => KeepReason.paused,
-      _ => null,
+    final copiedAt = switch (copy.copiedAt) {
+      final time? when time.isBefore(now) => time,
+      _ => now, // Or the clock was set back after the copy.
     };
-    final clip = reason != null
-        ? null
-        : Clip(id: Clip.newId(), origin: deviceId, clock: clock, text: text!);
+    final reason = _whyKeep(copy, text);
+    if (reason == null) return _send(text!, copiedAt: copiedAt);
     // A copy that stays here still counts: an older clip that arrives late
     // must not replace it.
     _latest = _Latest(
-      clip: clip,
-      clock: clock,
+      clip: null,
+      clock: clock.tick(),
       origin: deviceId,
-      copiedAt: now,
+      copiedAt: copiedAt,
       since: now,
     );
-    return clip == null ? KeepCopy(reason!) : SendCopy(OutgoingClip(clip, now));
+    return KeepCopy(reason);
+  }
+
+  /// The user asks to send [copy] now, with a button for example. So it counts
+  /// as new, even if this device has sent it before, or got it from another.
+  CopyDecision sendNow(LocalCopy copy) {
+    final text = copy.concealed ? null : copy.text?.withUnixLineEnds;
+    final reason = _whyKeep(copy, text);
+    return reason == null ? _send(text!, copiedAt: _now()) : KeepCopy(reason);
+  }
+
+  KeepReason? _whyKeep(LocalCopy copy, String? text) => switch (text) {
+    _ when copy.concealed => .concealed,
+    null => .noText,
+    '' => .empty,
+    _ when text.length > rules.maxCharacters => .tooLong,
+    _ when paused => .paused,
+    _ => null,
+  };
+
+  SendCopy _send(String text, {required DateTime copiedAt}) {
+    final clip = Clip(
+      id: Clip.newId(),
+      origin: deviceId,
+      clock: clock.tick(),
+      text: text,
+    );
+    _latest = _Latest(
+      clip: clip,
+      clock: clip.clock,
+      origin: deviceId,
+      copiedAt: copiedAt,
+      since: _now(),
+    );
+    return SendCopy(OutgoingClip(clip, copiedAt));
   }
 
   /// Whether a clipboard change with the marker [clipId] is only the echo of
@@ -228,7 +269,9 @@ class SyncEngine {
     if (paused) return ClipResult.paused;
 
     _latest = incoming;
-    if (before?.clip?.text == clip.text) return ClipResult.duplicate;
+    if (rules.seesEveryCopy && before?.clip?.text == clip.text) {
+      return ClipResult.duplicate;
+    }
     _written[clip.id] = now;
     try {
       await _write(clip);

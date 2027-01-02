@@ -108,6 +108,33 @@ void main() {
       expect(copyHere('a\r\nb\nc').text, 'a\nb\nc');
     });
 
+    test('that is noticed late keeps its age', () async {
+      // A phone app can only look at the clipboard while it is open.
+      final copy = LocalCopy(
+        text: 'from the phone',
+        copiedAt: now.subtract(const Duration(seconds: 40)),
+      );
+      final onTheMac = fromOther('from the Mac');
+      final sent = (engine.copied(copy) as SendCopy).outgoing;
+      expect(sent.age(now), const Duration(seconds: 40));
+
+      // The Mac has copied something 30 seconds ago. That is newer.
+      final result = await engine.received(
+        onTheMac,
+        const Duration(seconds: 30),
+      );
+      expect(result, ClipResult.applied);
+    });
+
+    test('is never newer than now, even if the clock was set back', () async {
+      engine.copied(
+        LocalCopy(text: 'x', copiedAt: now.add(const Duration(hours: 1))),
+      );
+      wait(const Duration(seconds: 5));
+      final clip = fromOther('from the Mac');
+      expect(await engine.received(clip, Duration.zero), ClipResult.applied);
+    });
+
     test('of the same text is sent again, but not right away', () {
       // Some apps write one copy in several steps, and clipboard managers
       // write it a second time.
@@ -116,6 +143,51 @@ void main() {
       expect(kept(const LocalCopy(text: 'again')), KeepReason.repeated);
       wait(const Duration(seconds: 3));
       expect(copyHere('again').text, 'again');
+    });
+  });
+
+  group('a copy that the user sends with a button', () {
+    SendCopy send(String text, {String? clipId}) =>
+        engine.sendNow(LocalCopy(text: text, clipId: clipId)) as SendCopy;
+
+    test('is sent, even if it has been sent before', () {
+      final first = copyHere('hello');
+      final second = send('hello').outgoing;
+      final third = send('hello').outgoing;
+      expect({first.id, second.clip.id, third.clip.id}, hasLength(3));
+      expect(third.clip.clock.compareTo(first.clock), greaterThan(0));
+      expect(third.age(now), Duration.zero);
+    });
+
+    test('is sent, even if it came from another device', () async {
+      final clip = fromOther('hi');
+      await engine.received(clip, Duration.zero);
+      final sent = send('hi', clipId: clip.id).outgoing.clip;
+      expect(sent.id, isNot(clip.id));
+      expect(sent.origin, _me);
+    });
+
+    test('still stays here if it is sensitive, empty, no text, too long or '
+        'sync is paused', () {
+      KeepReason kept(LocalCopy copy) =>
+          (engine.sendNow(copy) as KeepCopy).reason;
+      expect(
+        kept(const LocalCopy(text: 'hunter2', concealed: true)),
+        KeepReason.concealed,
+      );
+      expect(kept(const LocalCopy()), KeepReason.noText);
+      expect(kept(const LocalCopy(text: '')), KeepReason.empty);
+      expect(kept(LocalCopy(text: 'x' * 1000001)), KeepReason.tooLong);
+      engine.paused = true;
+      expect(kept(const LocalCopy(text: 'hi')), KeepReason.paused);
+    });
+
+    test('is newer than everything before it', () async {
+      final late = fromOther('older');
+      wait(const Duration(seconds: 10));
+      send('newer');
+      final result = await engine.received(late, const Duration(seconds: 10));
+      expect(result, ClipResult.stale);
     });
   });
 
@@ -154,6 +226,25 @@ void main() {
       wait(const Duration(seconds: 5));
       await engine.received(fromOther('address'), Duration.zero);
       expect(written, ['address', 'address']);
+    });
+
+    test('with the same text is written again on a phone', () async {
+      final phone = SyncEngine(
+        deviceId: _me,
+        write: (clip) async => written.add(clip.text),
+        rules: const SyncRules(seesEveryCopy: false),
+        now: () => now,
+      );
+      final first = fromOther('address');
+      await phone.received(first, Duration.zero);
+      // The user may have copied something else on the phone, in another app.
+      wait(const Duration(seconds: 30));
+      final again = fromOther('address');
+      expect(await phone.received(again, Duration.zero), ClipResult.applied);
+      expect(written, ['address', 'address']);
+      // But not if the same clip is only sent twice.
+      expect(await phone.received(again, Duration.zero), ClipResult.duplicate);
+      expect(written, hasLength(2));
     });
 
     test('is not applied after 2 minutes', () async {
